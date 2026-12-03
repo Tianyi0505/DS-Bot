@@ -1,8 +1,8 @@
 // WeCom intelligent robot: one long-lived WebSocket, a { cmd, headers: {
 // req_id }, body } protocol — aibot_subscribe authenticates, ping heartbeats,
-// aibot_msg_callback carries inbound messages answered through
-// aibot_respond_msg with the callback's req_id, later messages use
-// aibot_send_msg. Template-card buttons come back as aibot_event_callback.
+// aibot_msg_callback carries inbound messages; completed replies use
+// aibot_send_msg with an acknowledged request, independent of callback lifetime.
+// Template-card buttons come back as aibot_event_callback.
 // Encrypted images download with their per-link AES-256 key. Markdown.
 // Wire details ported from @wecom/aibot-node-sdk (MIT, see NOTICE).
 // The gateway takes a WebSocket on its root path only (/wss answers 403) and
@@ -19,7 +19,6 @@ const loadWs = () => (wsModule ??= import('ws').then(mod => mod.default))
 
 const WSS = 'wss://openws.work.weixin.qq.com'
 const TEXT_LIMIT = 4000
-const LAST_REQ_ID_MAX = 1000
 // Known permanent WeCom credential/config errcodes (invalid secret/corpid/token/agentid/bot or disabled API).
 // Transient errors (-1, 45009/45011 rate limits, session conflicts, unknown codes) retry with backoff.
 const FATAL_SUBSCRIBE_ERRCODES = new Set([40001, 40013, 40014, 40056, 41002, 41004, 48002, 60111])
@@ -91,38 +90,38 @@ export default {
       lastError = message
       handlers.onStatus({ state: 'error', error: message })
     }
-    // Passive replies reuse the last callback req_id per chat.
-    const lastReqId = new Map()
-    const rememberReqId = (key, reqId) => {
-      lastReqId.delete(key)
-      lastReqId.set(key, reqId)
-      while (lastReqId.size > LAST_REQ_ID_MAX) lastReqId.delete(lastReqId.keys().next().value)
-    }
     const pending = new Map() // req_id → {resolve, reject, timer}
+    const rejectPending = (error) => {
+      for (const held of pending.values()) held.reject(error)
+      pending.clear()
+    }
 
     const nextReqId = () => `r${++reqCounter}`
     const sendFrame = (packet) => { if (socket?.readyState === 1) socket.send(JSON.stringify(packet)) }
-    const request = (cmd, body, reqId) => {
-      const req_id = reqId ?? nextReqId()
-      sendFrame({ cmd, headers: { req_id }, body })
-      if (cmd === 'aibot_send_msg') {
-        return new Promise((resolve, reject) => {
-          const timer = setTimeout(() => {
-            if (pending.delete(req_id)) reject(new Error('WeCom did not answer the send'))
-          }, 15_000)
-          timer.unref?.()
-          pending.set(req_id, {
-            timer,
-            resolve: (value) => { clearTimeout(timer); resolve(value) },
-            reject: (error) => { clearTimeout(timer); reject(error) },
-          })
-        })
+    const request = (cmd, body) => new Promise((resolve, reject) => {
+      if (stopped || socket?.readyState !== 1) {
+        reject(new Error('WeCom socket is not connected'))
+        return
       }
-    }
+      const req_id = nextReqId()
+      const timer = setTimeout(() => {
+        if (pending.delete(req_id)) reject(new Error('WeCom did not answer the send'))
+      }, 15_000)
+      timer.unref?.()
+      pending.set(req_id, {
+        timer,
+        resolve: (value) => { clearTimeout(timer); resolve(value) },
+        reject: (error) => { clearTimeout(timer); reject(error) },
+      })
+      try { sendFrame({ cmd, headers: { req_id }, body }) } catch (error) {
+        const held = pending.get(req_id)
+        pending.delete(req_id)
+        held.reject(error)
+      }
+    })
 
-    const onCallback = async (headers, body) => {
+    const onCallback = async (body) => {
       const key = String(body.chattype === 'single' ? body.from?.userid ?? '' : body.chatid ?? '')
-      rememberReqId(key, String(headers?.req_id ?? ''))
       const direct = body.chattype === 'single'
       // Groups only count when the bot was @-ed: the text keeps the mention.
       // A voice message carries its own transcription, which is all of the text
@@ -164,8 +163,6 @@ export default {
       // message into its parts loses which caption sat beside which picture. The
       // words are joined rather than dropped: a caption is the whole instruction.
       const words = mixedText.length === 0 ? text : [text, ...mixedText].filter(part => part !== '').join('\n')
-      // Reply frames go out with the callback's req_id; a failed reply is
-      // logged but the message itself still lands in the core.
       await handlers.onMessage({
         chat: { key, kind: direct ? 'direct' : 'group', title: '' },
         sender: { id: String(body.from?.userid ?? ''), name: String(body.from?.name ?? body.from?.userid ?? '') },
@@ -246,7 +243,7 @@ export default {
           return
         }
         if (packet.cmd === 'aibot_msg_callback') {
-          void onCallback(packet.headers, packet.body ?? {}).catch(error => env.log?.warn?.('ds-bot im: wecom message failed: %s', error?.message ?? error))
+          void onCallback(packet.body ?? {}).catch(error => env.log?.warn?.('ds-bot im: wecom message failed: %s', error?.message ?? error))
         } else if (packet.cmd === 'aibot_event_callback') {
           void onEvent(packet.headers, packet.body ?? {}).catch(error => env.log?.warn?.('ds-bot im: wecom event failed: %s', error?.message ?? error))
         }
@@ -255,6 +252,7 @@ export default {
         if (socket === next) {
           clearInterval(pingTimer)
           pingTimer = undefined
+          rejectPending(new Error('WeCom socket closed before send acknowledgment'))
         }
         if (stopped || generation !== gen || fatalAuth) return
         // A refusal stays on screen until a socket subscribes again.
@@ -265,7 +263,9 @@ export default {
       })
       next.on('error', (error) => {
         if (stopped || generation !== gen || socket !== next) return
-        fail(`WeCom socket failed: ${socketError(error)}`)
+        const message = `WeCom socket failed: ${socketError(error)}`
+        fail(message)
+        rejectPending(new Error(message))
       })
       pingTimer = setInterval(() => { if (!stopped && generation === gen && socket === next && next.readyState === 1) sendFrame({ cmd: 'ping', headers: { req_id: nextReqId() } }) }, 30_000)
       pingTimer.unref?.()
@@ -290,14 +290,8 @@ export default {
               button_selection: { question_key: 'choice', option_list: buttons.slice(0, 10).map(b => ({ id: b.data, text: b.label.slice(0, 30) })) },
             }
           }
-          const reqId = lastReqId.get(chat.key)
-          if (reqId !== undefined) {
-            sendFrame({ cmd: 'aibot_respond_msg', headers: { req_id: reqId }, body })
-            messageId = undefined
-          } else {
-            const result = await request('aibot_send_msg', { ...body, chatid: chat.kind === 'group' ? chat.key : undefined, userid: chat.kind === 'direct' ? chat.key : undefined })
-            messageId = String(result?.msgid ?? messageId ?? '')
-          }
+          const result = await request('aibot_send_msg', { ...body, chatid: chat.key })
+          messageId = String(result?.msgid ?? messageId ?? '')
         }
         return { messageId }
       },
@@ -308,9 +302,7 @@ export default {
         clearTimeout(reconnectTimer)
         clearInterval(pingTimer)
         pingTimer = undefined
-        lastReqId.clear()
-        for (const held of pending.values()) held.reject(new Error('stopped'))
-        pending.clear()
+        rejectPending(new Error('stopped'))
         const previous = socket
         socket = undefined
         try { previous?.close(1000, 'stop') } catch { /* not open */ }

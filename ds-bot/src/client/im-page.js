@@ -6,6 +6,7 @@ import { createElement as h, Fragment, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import qrcode from 'qrcode-generator'
 import { IM_PLATFORMS } from '../shared/im-platforms.js'
+import { WECOM_POLICY_DEFAULTS as DEFAULT_WECOM } from '../shared/wecom-policy.js'
 import { MARKS } from './connector-marks.js'
 import { MaskedInput } from './secret-card.js'
 import { Switch } from './bot-settings.js'
@@ -112,10 +113,23 @@ function TargetMenu({ value, roster, rooms = false, label, onPick, disabled = fa
         h('span', { className: 'bt-im-room' }, h(ChatsIcon)), h('span', { className: 'bt-menu-label' }, entry.name), h(Tick, { on: entry.id === room?.id }))) : null), document.body) : null)
 }
 
-function Row({ label, children, className }) {
+function Row({ label, hint, children, className }) {
   return h('div', { className: className ? `bt-set-row ${className}` : 'bt-set-row' },
-    h('span', { className: 'bt-set-copy' }, label),
+    h('span', { className: 'bt-set-copy' }, label, hint ? h('span', { className: 'bt-set-hint' }, hint) : null),
     h('span', { className: 'bt-set-control bt-im-control' }, children))
+}
+
+const validIdleMinutes = text => String(text).trim() !== '' && Number.isInteger(Number(text)) && Number(text) >= 1 && Number(text) <= 1440
+
+function WecomPolicy({ value, minutes, disabled, onChange, onMinutesChange, onMinutesCommit }) {
+  return h(Fragment, null,
+    h(Row, { label: t('Automatically allow accounts'), hint: t('Every second, automatically allow new accounts. Anyone who can contact this bot can access it.') },
+      h(Switch, { on: value.autoApprove, label: t('Automatically allow accounts'), disabled, onChange: autoApprove => onChange({ autoApprove }) })),
+    h(Row, { label: t('Session mode'), hint: t('For regular messages only. Card replies stay with their original task.') },
+      h(Segmented, { label: t('Session mode'), value: value.sessionMode },
+        [['reuse', 'Reuse session'], ['new', 'Always new'], ['idle', 'After inactivity']].map(([id, label]) => h('button', { key: id, type: 'button', 'aria-pressed': value.sessionMode === id, disabled, onClick: () => onChange({ sessionMode: id }) }, t(label))))),
+    value.sessionMode === 'idle' ? h(Row, { label: t('Inactivity (minutes)'), hint: t('Start a new session only after more than this many minutes without a regular message.') },
+      h('input', { className: 'bt-input bt-set-number', type: 'number', min: 1, max: 1440, step: 1, 'aria-label': t('Inactivity (minutes)'), 'aria-invalid': !validIdleMinutes(minutes) || undefined, disabled, value: minutes, onChange: event => onMinutesChange(event.target.value), onBlur: onMinutesCommit, onKeyDown: event => { if (event.key === 'Enter' && !event.nativeEvent?.isComposing) event.target.blur() } })) : null)
 }
 
 function Subview({ title, onBack, children }) {
@@ -195,12 +209,17 @@ function AddView({ platform, roster, actions, onBack }) {
   const [botId, setBotId] = useState(roster.bots[0]?.id ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
+  const [wecom, setWecom] = useState(DEFAULT_WECOM)
+  const [minutes, setMinutes] = useState(String(DEFAULT_WECOM.idleMinutes))
   const set = (key, value) => setFields(current => ({ ...current, [key]: value }))
+  const invalidMinutes = platform === 'wecom' && wecom.sessionMode === 'idle' && !validIdleMinutes(minutes)
   const missing = shown.fields.some(field => !field.options && String(fields[field.key] ?? '').trim() === '')
   const add = () => {
-    if (busy || botId === '' || missing) return
+    if (busy || botId === '' || missing || invalidMinutes) return
+    const payload = { platform, botId, fields }
+    if (platform === 'wecom') payload.wecom = { ...wecom, idleMinutes: validIdleMinutes(minutes) ? Number(minutes) : DEFAULT_WECOM.idleMinutes }
     setBusy(true); setError(null)
-    void Promise.resolve(actions.imAdd({ platform, botId, fields }))
+    void Promise.resolve(actions.imAdd(payload))
       .then(() => onBack())
       .catch(failure => setError(failure?.message ?? String(failure)))
       .finally(() => setBusy(false))
@@ -210,23 +229,24 @@ function AddView({ platform, roster, actions, onBack }) {
       const value = fields[field.key] ?? field.options[0][0]
       return h(Row, { key: field.key, label: t(field.label) },
         h(Segmented, { label: t(field.label), value },
-          field.options.map(([id, label]) => h('button', { key: id, type: 'button', 'aria-pressed': value === id, onClick: () => set(field.key, id) }, t(label)))))
+          field.options.map(([id, label]) => h('button', { key: id, type: 'button', 'aria-pressed': value === id, disabled: busy, onClick: () => set(field.key, id) }, t(label)))))
     }
     const label = t(field.label)
     return h(Row, { key: field.key, label, className: 'bt-im-field' },
       field.secret
-        ? h('span', { className: 'bt-q-field bt-secret-field bt-im-secret' }, h(MaskedInput, { value: fields[field.key] ?? '', onChange: value => set(field.key, value), onEnter: add, label: field.hint ? `${field.hint}…` : label }))
-        : h('input', { className: 'bt-input', 'aria-label': label, placeholder: label, spellCheck: false, autoComplete: 'off', value: fields[field.key] ?? '', onChange: event => set(field.key, event.target.value), onKeyDown: (event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) add() } }))
+        ? h('span', { className: 'bt-q-field bt-secret-field bt-im-secret' }, h(MaskedInput, { value: fields[field.key] ?? '', disabled: busy, onChange: value => set(field.key, value), onEnter: add, label: field.hint ? `${field.hint}…` : label }))
+        : h('input', { className: 'bt-input', disabled: busy, 'aria-label': label, placeholder: label, spellCheck: false, autoComplete: 'off', value: fields[field.key] ?? '', onChange: event => set(field.key, event.target.value), onKeyDown: (event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) add() } }))
   }
   return h(Subview, { title: t(shown.name), onBack },
     h('div', { className: 'bt-im-hero' }, h(ImMark, { id: platform, size: 44 }), h(Guide, { platform, domain: fields.domain })),
     h('div', { className: 'bt-set-card bt-im-form' },
-      h(Row, { label: t('Talks to') }, h(TargetMenu, { value: botId ? { botId } : null, roster, label: t('Talks to'), onPick: next => next?.botId && setBotId(next.botId) })),
+      h(Row, { label: t('Talks to') }, h(TargetMenu, { value: botId ? { botId } : null, roster, label: t('Talks to'), disabled: busy, onPick: next => next?.botId && setBotId(next.botId) })),
       shown.login === 'qr' ? null : shown.fields.map(fieldRow),
+      platform === 'wecom' ? h(WecomPolicy, { value: wecom, minutes, disabled: busy, onChange: patch => setWecom(current => ({ ...current, ...patch })), onMinutesChange: setMinutes }) : null,
       shown.login === 'qr' ? h('div', { className: 'bt-im-qr-row' }, h(QrLogin, { actions, platform, botId, onDone: onBack })) : null,
       shown.login === 'qr' ? null : h('div', { className: 'bt-im-foot' },
         error ? h('span', { className: 'bt-im-error', role: 'alert' }, hostText(error)) : h('span'),
-        h('button', { type: 'button', className: 'bt-send bt-soft-sm', disabled: busy || botId === '' || missing, onClick: add }, busy ? t('Connecting…') : t('Connect')))))
+        h('button', { type: 'button', className: 'bt-send bt-soft-sm', disabled: busy || botId === '' || missing || invalidMinutes, onClick: add }, busy ? t('Connecting…') : t('Connect')))))
 }
 
 function chatName(conn, key, chat) {
@@ -264,6 +284,17 @@ function DetailView({ conn, status, roster, actions, onBack }) {
   const shown = platformOf(conn.platform)
   const { busy, error, run } = useRun()
   const [confirm, setConfirm] = useState(null)
+  const wecom = { ...DEFAULT_WECOM, ...conn.wecom }
+  const [minutes, setMinutes] = useState(String(wecom.idleMinutes))
+  useEffect(() => setMinutes(String(wecom.idleMinutes)), [wecom.idleMinutes])
+  const updatePolicy = (patch) => {
+    if (!busy && !readOnly) return run(actions.imUpdate(conn.id, { wecom: patch }))
+  }
+  const commitMinutes = () => {
+    if (busy || readOnly) return
+    if (validIdleMinutes(minutes) && Number(minutes) !== wecom.idleMinutes) void updatePolicy({ idleMinutes: Number(minutes) })
+    else setMinutes(String(wecom.idleMinutes))
+  }
   const state = stateOf(conn, status)
   const ask = (key, task) => {
     if (readOnly) return
@@ -283,7 +314,8 @@ function DetailView({ conn, status, roster, actions, onBack }) {
         h('span', { className: 'bt-set-control' },
           state === 'error' ? h('button', { type: 'button', className: 'bt-soft bt-soft-sm', disabled: busy || readOnly, onClick: () => run(actions.imRetry(conn.id)) }, t('Try again')) : null,
           h(Switch, { on: conn.enabled, label: t('Enabled'), disabled: busy || readOnly, onChange: on => run(actions.imUpdate(conn.id, { enabled: on })) }))),
-      h(Row, { label: t('Talks to') }, h(TargetMenu, { value: conn.botId ? { botId: conn.botId } : null, roster, label: t('Talks to'), disabled: busy || readOnly, onPick: next => next?.botId && run(actions.imUpdate(conn.id, { botId: next.botId })) }))),
+      h(Row, { label: t('Talks to') }, h(TargetMenu, { value: conn.botId ? { botId: conn.botId } : null, roster, label: t('Talks to'), disabled: busy || readOnly, onPick: next => next?.botId && run(actions.imUpdate(conn.id, { botId: next.botId })) })),
+      conn.platform === 'wecom' ? h(WecomPolicy, { value: wecom, minutes, disabled: busy || readOnly, onChange: updatePolicy, onMinutesChange: setMinutes, onMinutesCommit: commitMinutes }) : null),
     conn.requests.length > 0 ? h('section', { className: 'bt-set-section' },
       h('h3', null, t('Waiting for approval')),
       h('div', { className: 'bt-set-card bt-im-attn' }, h(Requests, { conn, run, busy, actions, readOnly }))) : null,

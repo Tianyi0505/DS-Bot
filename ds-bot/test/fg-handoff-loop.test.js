@@ -361,6 +361,30 @@ test('real DSH SessionStore + ReactLoopAgent: post-handoff polling gap redirects
   assert.equal(rig.rt.botOf('a').tasks.length, 1)
 })
 
+test('real DSH SessionStore + ReactLoopAgent: dedicated IM user input stays on its task and confirms durable admission', async (t) => {
+  const rig = await createRealLoopRig(t, { durable: true })
+  const bot = rig.rt.botOf('a')
+  const { sessionId, task } = await rig.rt.openTaskPart(bot, 'dm-a', {
+    id: 'im-real-hook', title: 'IM conversation', origin: 'im', status: 'running',
+    createdAt: Date.now(), updatedAt: Date.now(),
+  }, { fork: false })
+  const agent = rig.agents.get(sessionId)
+  const requestId = 'im:wecom:fixture:dm-user:real-hook'
+  const message = createUserMessage({ content: [{ type: 'text', text: 'Answer only in this IM task' }], source: { kind: 'user', rpcId: requestId } })
+  agent.followup(message)
+  await settle(() => agent.inbox.nextTurn.some(item => item.source?.rpcId === requestId)
+    || agent.inbox.nextStep.some(item => item.source?.rpcId === requestId)
+    || agent.session.snapshotEvents().some(event => event.type === 'user/message' && (event.data?.source?.rpcId ?? event.data?.message?.source?.rpcId) === requestId),
+  5000, 'the real DSH inbox hook must not remove this input for foreground forwarding')
+  assert.equal((rig.rt.state.pendingHandoffInputs ?? []).length, 0)
+  assert.equal(await rig.rt.confirmSessionFlushed(sessionId, requestId), true)
+  await settle(() => (rig.repliesBySession.get(sessionId) ?? []).some(reply => reply.includes('Answer only in this IM task')), 5000, 'the IM task did not receive its own user input')
+  assert.equal(bot.sessionId, 'dm-a')
+  assert.equal(task.origin, 'im')
+  assert.equal(rig.modelCallsBySession.get('dm-a'), undefined)
+  assert.equal(rig.agents.get('dm-a').session.snapshotEvents().some(event => event.data?.source?.rpcId === requestId), false)
+})
+
 test('real DSH SessionStore + ReactLoopAgent: concurrent messages during an explicit handoff fork drain cleanly onto the single new foreground without self-handoff', async (t) => {
   const rig = await createRealLoopRig(t, { prefs: { backgroundAfterSec: 0 }, holdFork: true })
   const dmA = rig.agents.get('dm-a')

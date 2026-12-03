@@ -76,6 +76,15 @@ for (let i = 0; i < HANS.length; i++) CHAR_MAP.set(HANS[i], HANT[i])
 // "撤销" means Undo (復原) in edit history, but Revoke (撤銷) for permissions.
 const DICT_OVERRIDES = {
   Revoke: '撤銷',
+  'Automatically allow accounts': '自動允許新帳號',
+  'Every second, automatically allow new accounts. Anyone who can contact this bot can access it.': '每秒自動允許所有新帳號。任何能聯絡此機器人的帳號都可存取。',
+  'Session mode': '工作階段模式',
+  'For regular messages only. Card replies stay with their original task.': '僅適用於一般業務訊息。卡片回覆仍回到原任務。',
+  'Reuse session': '沿用工作階段',
+  'Always new': '每次新增',
+  'After inactivity': '閒置後新增',
+  'Inactivity (minutes)': '閒置時間（分鐘）',
+  'Start a new session only after more than this many minutes without a regular message.': '沒有一般業務訊息的時間嚴格超過此分鐘數才新增工作階段，等於或小於則沿用。',
 }
 
 export function toTraditional(text) {

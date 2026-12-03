@@ -78,6 +78,7 @@ export function install(rt) {
   const taskWorkIdOf = task => task?.workId ?? (task?.origin === 'bot-handoff' && task?.exchangeId ? task.exchangeId : (task?.id ? taskAddress(task.id) : undefined))
   const reportsDir = join(rt.home, 'task-reports')
   const settling = new Set()
+  const imSettlements = new Map()
   const delivering = new Set()
   // Message IDs currently being restored to an old foreground Agent (pre-commit failure)
   // or forwarded onto a newly forked foreground Agent, so `interceptForegroundUserMessage`
@@ -565,7 +566,7 @@ export function install(rt) {
     const dropped = new Set()
     for (const task of settled.slice(0, excess)) {
       const ids = taskSessionIds(task)
-      if (settling.has(task.id) || delivering.has(task.id) || reportPending(task.id)
+      if (rt.isPinnedImTask?.(task.id) || settling.has(task.id) || delivering.has(task.id) || reportPending(task.id)
         || hasOpenOutgoingWorks(bot, task) || ids.some(id => keepSessions.has(id) || sessionBusy(id))
         || (task.origin === 'fg-handoff' && (handoffing.has(bot.id) || pendingHandoff(bot.id)))) continue
       state.retiredTasks = [...retiredTasks(), { botId: bot.id, roomId: task.roomId, sessionIds: ownedTaskSessionIds(task), reportFile: task.reportFile }]
@@ -903,6 +904,8 @@ export function install(rt) {
   async function settleTask(bot, task, outcome, { text = '', error, notifyForeground = true, settleWork = true } = {}) {
     if (settling.has(task.id) || !isActiveTask(task)) return
     settling.add(task.id)
+    let releaseImSettlement
+    if (task.origin === 'im') imSettlements.set(task.id, new Promise(resolve => { releaseImSettlement = resolve }))
     let settled = false
     try {
       const now = Date.now()
@@ -942,7 +945,7 @@ export function install(rt) {
         rt.blockTasks?.(task.roomId, bot.id, cause)
       }
 
-      const wantsReport = task.origin !== 'bot-handoff' && task.origin !== 'api' && (notifyForeground || parentWork !== undefined)
+      const wantsReport = task.origin !== 'bot-handoff' && task.origin !== 'api' && task.origin !== 'im' && (notifyForeground || parentWork !== undefined)
       let reportAddress
       let reportPayload
       if (wantsReport) {
@@ -1116,8 +1119,27 @@ export function install(rt) {
         rt.forgetSessionTurn?.(sid)
       }
       settling.delete(task.id)
+      imSettlements.delete(task.id)
+      releaseImSettlement?.()
       if (settled && (hasExcessSettledTasks(bot) || hasUnarchivedSettledHandoff(bot) || retiredTasks().length > 0)) await retireTasks([bot])
     }
+  }
+
+  async function reopenImTask(taskId) {
+    await imSettlements.get(taskId)
+    const found = findTaskGlobal(taskId)
+    if (found?.task.origin !== 'im') throw Object.assign(new Error('IM task no longer exists'), { code: 'bot/stale' })
+    const { task } = found
+    if (!isActiveTask(task) && task.status !== 'completed') throw Object.assign(new Error('IM task cannot be resumed'), { code: 'bot/stale' })
+    // Register the exact thread before capabilities, uploads or any prompt can run.
+    if (task.status === 'completed') {
+      task.status = 'running'
+      delete task.endedAt
+      delete task.error
+      task.updatedAt = Date.now()
+      await rt.save({ required: true })
+    }
+    return task.sessionId
   }
 
   // Starts a background task for a Bot from either its foreground own chat or a group member Session.
@@ -1477,6 +1499,7 @@ export function install(rt) {
       for (const task of activeTasksOf(bot)) {
         const sid = task.sessionId
         if (keep.has(sid)) continue
+        if (task.origin === 'im' && (state.questions?.[sid] !== undefined || state.views?.[sid] !== undefined || rt.waitsForApproval?.(sid))) continue
         if (rt.live.get(sid)?.turn !== undefined) continue
         if (state.switching?.[sid] !== undefined || rt.isSwitchingPart?.(sid)) continue
         if ((rt.runningJobs?.(sid)?.length ?? 0) > 0) continue
@@ -1524,7 +1547,7 @@ export function install(rt) {
           }
           continue
         }
-        await settleTask(bot, task, 'interrupted', { notifyForeground: true })
+        await settleTask(bot, task, task.origin === 'im' && task.status === 'running' ? 'completed' : 'interrupted', { notifyForeground: true })
       }
     }
     // Replay any foreground handoff inputs left on disk by a prior host crash/restart.
@@ -2301,8 +2324,8 @@ export function install(rt) {
       addCandidate(rt.chatOf(bot.id), false)
       const tasks = [...(bot.tasks ?? [])].reverse()
       for (const task of tasks) {
-        if (task?.origin !== 'fg-handoff') continue
-        const settled = !isActiveTask(task)
+        if (task?.origin !== 'fg-handoff' && task?.origin !== 'im') continue
+        const settled = task.origin !== 'im' && !isActiveTask(task)
         addCandidate(task.sessionId, settled)
         for (const seg of [...(task.segments ?? [])].reverse()) {
           addCandidate(seg?.sessionId, true)
@@ -3604,6 +3627,8 @@ export function install(rt) {
     // old sessionId after `bot.sessionId` moved on. Redirect user messages to foreground.
     const taskOwner = rt.taskOwners?.get(id)
     if (taskOwner !== undefined) {
+      // Dedicated IM conversations accept user input here; they are not stale foreground parts.
+      if (tasksOf(rt.botOf(taskOwner.botId)).some(task => task.id === taskOwner.taskId && task.origin === 'im')) return false
       if (agent?.inbox?.remove === undefined) return false
       const wasIdle = agent.status === 'idle'
       if (!removeForHandoff(agent, msg.id)) return false
@@ -3798,6 +3823,13 @@ export function install(rt) {
     }
     // 6. Still waiting on background shell jobs inside this task.
     if ((rt.runningJobs?.(task.sessionId)?.length ?? 0) > 0) return
+    // Interactive IM tasks keep their card's session live, even after another source rotates.
+    if (task.origin === 'im' && (state.questions?.[task.sessionId] !== undefined || state.views?.[task.sessionId] !== undefined)) {
+      task.status = 'waiting_work'
+      task.updatedAt = Date.now()
+      await rt.save()
+      return
+    }
     // 7. Still waiting on an approval card.
     if (rt.waitsForApproval?.(task.sessionId)) {
       if (task.status !== 'waiting_approval') {
@@ -3980,6 +4012,7 @@ export function install(rt) {
   }))
 
   Object.assign(rt, {
+    reopenImTask,
     startTask,
     canMoveForeground,
     canBackgroundView,

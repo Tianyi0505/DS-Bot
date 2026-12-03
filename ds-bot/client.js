@@ -297,6 +297,15 @@ var init_zh = __esm({
       "Add the scopes app_mentions:read, chat:write, im:history and files:read, and subscribe to app_mention and message.im.": "添加 app_mentions:read、chat:write、im:history、files:read 权限，订阅 app_mention 和 message.im 事件。",
       "Install the app to the workspace and paste both tokens.": "把应用安装到工作区，粘贴两个 token。",
       "Talks to": "对话对象",
+      "Automatically allow accounts": "自动允许新账号",
+      "Every second, automatically allow new accounts. Anyone who can contact this bot can access it.": "每秒自动允许所有新账号。任何能联系此机器人的账号都可访问。",
+      "Session mode": "会话模式",
+      "For regular messages only. Card replies stay with their original task.": "仅适用于普通业务消息。卡片回复仍回到原任务。",
+      "Reuse session": "复用会话",
+      "Always new": "每次新建",
+      "After inactivity": "空闲后新建",
+      "Inactivity (minutes)": "空闲时间（分钟）",
+      "Start a new session only after more than this many minutes without a regular message.": "无普通业务消息的时间严格超过此分钟数才新建会话，等于或小于则续用。",
       "Bound to": "绑定到",
       "Not bound": "未绑定",
       Direct: "私聊",
@@ -3450,7 +3459,16 @@ var init_zh_tw = __esm({
     CHAR_MAP = /* @__PURE__ */ new Map();
     for (let i = 0; i < HANS.length; i++) CHAR_MAP.set(HANS[i], HANT[i]);
     DICT_OVERRIDES = {
-      Revoke: "撤銷"
+      Revoke: "撤銷",
+      "Automatically allow accounts": "自動允許新帳號",
+      "Every second, automatically allow new accounts. Anyone who can contact this bot can access it.": "每秒自動允許所有新帳號。任何能聯絡此機器人的帳號都可存取。",
+      "Session mode": "工作階段模式",
+      "For regular messages only. Card replies stay with their original task.": "僅適用於一般業務訊息。卡片回覆仍回到原任務。",
+      "Reuse session": "沿用工作階段",
+      "Always new": "每次新增",
+      "After inactivity": "閒置後新增",
+      "Inactivity (minutes)": "閒置時間（分鐘）",
+      "Start a new session only after more than this many minutes without a regular message.": "沒有一般業務訊息的時間嚴格超過此分鐘數才新增工作階段，等於或小於則沿用。"
     };
   }
 });
@@ -3852,6 +3870,15 @@ var init_ja = __esm({
       "Add the scopes app_mentions:read, chat:write, im:history and files:read, and subscribe to app_mention and message.im.": "app_mentions:read、chat:write、im:history、files:read スコープを追加し、app_mention と message.im イベントを購読します。",
       "Install the app to the workspace and paste both tokens.": "アプリをワークスペースにインストールし、両方のトークンを貼り付けます。",
       "Talks to": "会話先",
+      "Automatically allow accounts": "アカウントを自動承認",
+      "Every second, automatically allow new accounts. Anyone who can contact this bot can access it.": "毎秒、新しいアカウントを自動承認します。このボットに連絡できる人は誰でもアクセスできます。",
+      "Session mode": "セッションモード",
+      "For regular messages only. Card replies stay with their original task.": "通常のメッセージのみに適用されます。カードへの返信は元のタスクに紐づきます。",
+      "Reuse session": "セッションを継続",
+      "Always new": "常に新規",
+      "After inactivity": "無操作後に新規",
+      "Inactivity (minutes)": "無操作時間（分）",
+      "Start a new session only after more than this many minutes without a regular message.": "通常のメッセージが届かない時間がこの分数を超えた場合のみ、新しいセッションを開始します。",
       "Bound to": "バインド先",
       "Not bound": "未バインド",
       "Direct": "ダイレクト",
@@ -7744,6 +7771,15 @@ var init_ko = __esm({
       "Add the scopes app_mentions:read, chat:write, im:history and files:read, and subscribe to app_mention and message.im.": "app_mentions:read, chat:write, im:history, files:read 권한을 추가하고 app_mention 및 message.im 이벤트를 구독합니다.",
       "Install the app to the workspace and paste both tokens.": "워크스페이스에 앱을 설치하고 두 토큰을 모두 붙여넣습니다.",
       "Talks to": "대화 상대",
+      "Automatically allow accounts": "계정 자동 허용",
+      "Every second, automatically allow new accounts. Anyone who can contact this bot can access it.": "매초 새 계정을 자동으로 허용합니다. 이 봇에 연락할 수 있는 누구나 접근할 수 있습니다.",
+      "Session mode": "세션 모드",
+      "For regular messages only. Card replies stay with their original task.": "일반 메시지에만 적용됩니다. 카드 응답은 원래 작업에 연결됩니다.",
+      "Reuse session": "세션 재사용",
+      "Always new": "항상 새로 시작",
+      "After inactivity": "비활성 후 새로 시작",
+      "Inactivity (minutes)": "비활성 시간(분)",
+      "Start a new session only after more than this many minutes without a regular message.": "일반 메시지 없이 이 시간(분)을 초과한 경우에만 새 세션을 시작합니다.",
       "Bound to": "연결 대상",
       "Not bound": "연결 안 됨",
       Direct: "개인 메시지",
@@ -11679,6 +11715,15 @@ var init_es = __esm({
       "Add the scopes app_mentions:read, chat:write, im:history and files:read, and subscribe to app_mention and message.im.": "Añade los permisos app_mentions:read, chat:write, im:history y files:read, y suscríbete a app_mention y message.im.",
       "Install the app to the workspace and paste both tokens.": "Instala la aplicación en el espacio de trabajo y pega ambos tokens.",
       "Talks to": "Habla con",
+      "Automatically allow accounts": "Permitir cuentas automáticamente",
+      "Every second, automatically allow new accounts. Anyone who can contact this bot can access it.": "Cada segundo se permiten automáticamente las cuentas nuevas. Cualquiera que pueda contactar con este bot tendrá acceso.",
+      "Session mode": "Modo de sesión",
+      "For regular messages only. Card replies stay with their original task.": "Solo para mensajes normales. Las respuestas a tarjetas permanecen en su tarea original.",
+      "Reuse session": "Reutilizar sesión",
+      "Always new": "Siempre nueva",
+      "After inactivity": "Tras inactividad",
+      "Inactivity (minutes)": "Inactividad (minutos)",
+      "Start a new session only after more than this many minutes without a regular message.": "Iniciar una sesión nueva solo cuando hayan pasado más de estos minutos sin un mensaje normal.",
       "Bound to": "Vinculado a",
       "Not bound": "Sin vincular",
       Direct: "Directo",
@@ -15612,6 +15657,15 @@ var init_fr = __esm({
       "Add the scopes app_mentions:read, chat:write, im:history and files:read, and subscribe to app_mention and message.im.": "Ajoutez les portées app_mentions:read, chat:write, im:history et files:read, puis abonnez-vous à app_mention et message.im.",
       "Install the app to the workspace and paste both tokens.": "Installez l’application dans l’espace de travail et collez les deux jetons.",
       "Talks to": "Discute avec",
+      "Automatically allow accounts": "Autoriser les comptes automatiquement",
+      "Every second, automatically allow new accounts. Anyone who can contact this bot can access it.": "Les nouveaux comptes sont autorisés automatiquement chaque seconde. Toute personne pouvant contacter ce bot peut y accéder.",
+      "Session mode": "Mode de session",
+      "For regular messages only. Card replies stay with their original task.": "Uniquement pour les messages ordinaires. Les réponses aux cartes restent liées à leur tâche d’origine.",
+      "Reuse session": "Réutiliser la session",
+      "Always new": "Toujours nouvelle",
+      "After inactivity": "Après inactivité",
+      "Inactivity (minutes)": "Inactivité (minutes)",
+      "Start a new session only after more than this many minutes without a regular message.": "Une nouvelle session démarre uniquement après plus de ce nombre de minutes sans message ordinaire.",
       "Bound to": "Lié à",
       "Not bound": "Non lié",
       "Direct": "Direct",
@@ -19504,6 +19558,15 @@ var init_de = __esm({
       "Add the scopes app_mentions:read, chat:write, im:history and files:read, and subscribe to app_mention and message.im.": "Füge die Berechtigungen app_mentions:read, chat:write, im:history und files:read hinzu und abonniere app_mention sowie message.im.",
       "Install the app to the workspace and paste both tokens.": "Installiere die App im Workspace und füge beide Tokens ein.",
       "Talks to": "Spricht mit",
+      "Automatically allow accounts": "Konten automatisch zulassen",
+      "Every second, automatically allow new accounts. Anyone who can contact this bot can access it.": "Neue Konten werden jede Sekunde automatisch zugelassen. Alle, die diesen Bot kontaktieren können, erhalten Zugriff.",
+      "Session mode": "Sitzungsmodus",
+      "For regular messages only. Card replies stay with their original task.": "Nur für reguläre Nachrichten. Kartenantworten bleiben bei ihrer ursprünglichen Aufgabe.",
+      "Reuse session": "Sitzung fortsetzen",
+      "Always new": "Immer neu",
+      "After inactivity": "Nach Inaktivität",
+      "Inactivity (minutes)": "Inaktivität (Minuten)",
+      "Start a new session only after more than this many minutes without a regular message.": "Eine neue Sitzung beginnt erst, wenn länger als diese Anzahl an Minuten keine reguläre Nachricht eingegangen ist.",
       "Bound to": "Gebunden an",
       "Not bound": "Nicht gebunden",
       Direct: "Direkt",
@@ -64506,6 +64569,23 @@ var createDataURL = function(width, height, getPixel) {
 var qrcode_default = qrcode;
 var stringToBytes = qrcode.stringToBytes;
 
+// src/shared/wecom-policy.js
+var WECOM_POLICY_DEFAULTS = Object.freeze({ autoApprove: false, sessionMode: "reuse", idleMinutes: 30 });
+function updateWecomPolicy(platform, given, base) {
+  if (given === void 0) return base;
+  if (platform !== "wecom") throw new Error("WeCom policy is only available for Enterprise WeChat");
+  if (given === null || typeof given !== "object" || Array.isArray(given)) throw new Error("WeCom policy must be an object");
+  for (const key of Object.keys(given)) {
+    if (!Object.hasOwn(WECOM_POLICY_DEFAULTS, key)) throw new Error(`Unknown WeCom policy field: ${key}`);
+  }
+  if (Object.hasOwn(given, "autoApprove") && typeof given.autoApprove !== "boolean") throw new Error("autoApprove must be a boolean");
+  if (Object.hasOwn(given, "sessionMode") && !["reuse", "new", "idle"].includes(given.sessionMode)) throw new Error("sessionMode must be reuse, new or idle");
+  if (Object.hasOwn(given, "idleMinutes") && (!Number.isInteger(given.idleMinutes) || given.idleMinutes < 1 || given.idleMinutes > 1440)) throw new Error("idleMinutes must be an integer from 1 to 1440");
+  return { ...WECOM_POLICY_DEFAULTS, ...base, ...given };
+}
+var imConversationScope = (origin, botId) => JSON.stringify([origin.connId, origin.chatKey, origin.senderId, origin.binding, botId]);
+var needsNewImConversation = (policy, pointer2, receivedAt) => pointer2 === void 0 || policy.sessionMode === "new" || policy.sessionMode === "idle" && receivedAt - pointer2.lastBusinessReceivedAt > policy.idleMinutes * 6e4;
+
 // src/client/im-page.js
 var import_react61 = require("react");
 var import_react_dom13 = require("react-dom");
@@ -64620,12 +64700,40 @@ function TargetMenu({ value, roster, rooms = false, label, onPick, disabled = fa
     ), document.body) : null
   );
 }
-function Row2({ label, children, className }) {
+function Row2({ label, hint, children, className }) {
   return (0, import_react61.createElement)(
     "div",
     { className: className ? `bt-set-row ${className}` : "bt-set-row" },
-    (0, import_react61.createElement)("span", { className: "bt-set-copy" }, label),
+    (0, import_react61.createElement)("span", { className: "bt-set-copy" }, label, hint ? (0, import_react61.createElement)("span", { className: "bt-set-hint" }, hint) : null),
     (0, import_react61.createElement)("span", { className: "bt-set-control bt-im-control" }, children)
+  );
+}
+var validIdleMinutes = (text) => String(text).trim() !== "" && Number.isInteger(Number(text)) && Number(text) >= 1 && Number(text) <= 1440;
+function WecomPolicy({ value, minutes, disabled, onChange, onMinutesChange, onMinutesCommit }) {
+  return (0, import_react61.createElement)(
+    import_react61.Fragment,
+    null,
+    (0, import_react61.createElement)(
+      Row2,
+      { label: t("Automatically allow accounts"), hint: t("Every second, automatically allow new accounts. Anyone who can contact this bot can access it.") },
+      (0, import_react61.createElement)(Switch, { on: value.autoApprove, label: t("Automatically allow accounts"), disabled, onChange: (autoApprove) => onChange({ autoApprove }) })
+    ),
+    (0, import_react61.createElement)(
+      Row2,
+      { label: t("Session mode"), hint: t("For regular messages only. Card replies stay with their original task.") },
+      (0, import_react61.createElement)(
+        Segmented,
+        { label: t("Session mode"), value: value.sessionMode },
+        [["reuse", "Reuse session"], ["new", "Always new"], ["idle", "After inactivity"]].map(([id, label]) => (0, import_react61.createElement)("button", { key: id, type: "button", "aria-pressed": value.sessionMode === id, disabled, onClick: () => onChange({ sessionMode: id }) }, t(label)))
+      )
+    ),
+    value.sessionMode === "idle" ? (0, import_react61.createElement)(
+      Row2,
+      { label: t("Inactivity (minutes)"), hint: t("Start a new session only after more than this many minutes without a regular message.") },
+      (0, import_react61.createElement)("input", { className: "bt-input bt-set-number", type: "number", min: 1, max: 1440, step: 1, "aria-label": t("Inactivity (minutes)"), "aria-invalid": !validIdleMinutes(minutes) || void 0, disabled, value: minutes, onChange: (event) => onMinutesChange(event.target.value), onBlur: onMinutesCommit, onKeyDown: (event) => {
+        if (event.key === "Enter" && !event.nativeEvent?.isComposing) event.target.blur();
+      } })
+    ) : null
   );
 }
 function Subview2({ title, onBack, children }) {
@@ -64724,13 +64832,18 @@ function AddView({ platform, roster, actions, onBack }) {
   const [botId, setBotId] = (0, import_react61.useState)(roster.bots[0]?.id ?? "");
   const [busy, setBusy] = (0, import_react61.useState)(false);
   const [error, setError] = (0, import_react61.useState)(null);
+  const [wecom, setWecom] = (0, import_react61.useState)(WECOM_POLICY_DEFAULTS);
+  const [minutes, setMinutes] = (0, import_react61.useState)(String(WECOM_POLICY_DEFAULTS.idleMinutes));
   const set = (key, value) => setFields((current2) => ({ ...current2, [key]: value }));
+  const invalidMinutes = platform === "wecom" && wecom.sessionMode === "idle" && !validIdleMinutes(minutes);
   const missing = shown.fields.some((field) => !field.options && String(fields[field.key] ?? "").trim() === "");
   const add = () => {
-    if (busy || botId === "" || missing) return;
+    if (busy || botId === "" || missing || invalidMinutes) return;
+    const payload = { platform, botId, fields };
+    if (platform === "wecom") payload.wecom = { ...wecom, idleMinutes: validIdleMinutes(minutes) ? Number(minutes) : WECOM_POLICY_DEFAULTS.idleMinutes };
     setBusy(true);
     setError(null);
-    void Promise.resolve(actions.imAdd({ platform, botId, fields })).then(() => onBack()).catch((failure) => setError(failure?.message ?? String(failure))).finally(() => setBusy(false));
+    void Promise.resolve(actions.imAdd(payload)).then(() => onBack()).catch((failure) => setError(failure?.message ?? String(failure))).finally(() => setBusy(false));
   };
   const fieldRow = (field) => {
     if (field.options) {
@@ -64741,7 +64854,7 @@ function AddView({ platform, roster, actions, onBack }) {
         (0, import_react61.createElement)(
           Segmented,
           { label: t(field.label), value },
-          field.options.map(([id, label2]) => (0, import_react61.createElement)("button", { key: id, type: "button", "aria-pressed": value === id, onClick: () => set(field.key, id) }, t(label2)))
+          field.options.map(([id, label2]) => (0, import_react61.createElement)("button", { key: id, type: "button", "aria-pressed": value === id, disabled: busy, onClick: () => set(field.key, id) }, t(label2)))
         )
       );
     }
@@ -64749,7 +64862,7 @@ function AddView({ platform, roster, actions, onBack }) {
     return (0, import_react61.createElement)(
       Row2,
       { key: field.key, label, className: "bt-im-field" },
-      field.secret ? (0, import_react61.createElement)("span", { className: "bt-q-field bt-secret-field bt-im-secret" }, (0, import_react61.createElement)(MaskedInput, { value: fields[field.key] ?? "", onChange: (value) => set(field.key, value), onEnter: add, label: field.hint ? `${field.hint}…` : label })) : (0, import_react61.createElement)("input", { className: "bt-input", "aria-label": label, placeholder: label, spellCheck: false, autoComplete: "off", value: fields[field.key] ?? "", onChange: (event) => set(field.key, event.target.value), onKeyDown: (event) => {
+      field.secret ? (0, import_react61.createElement)("span", { className: "bt-q-field bt-secret-field bt-im-secret" }, (0, import_react61.createElement)(MaskedInput, { value: fields[field.key] ?? "", disabled: busy, onChange: (value) => set(field.key, value), onEnter: add, label: field.hint ? `${field.hint}…` : label })) : (0, import_react61.createElement)("input", { className: "bt-input", disabled: busy, "aria-label": label, placeholder: label, spellCheck: false, autoComplete: "off", value: fields[field.key] ?? "", onChange: (event) => set(field.key, event.target.value), onKeyDown: (event) => {
         if (event.key === "Enter" && !event.nativeEvent.isComposing) add();
       } })
     );
@@ -64761,14 +64874,15 @@ function AddView({ platform, roster, actions, onBack }) {
     (0, import_react61.createElement)(
       "div",
       { className: "bt-set-card bt-im-form" },
-      (0, import_react61.createElement)(Row2, { label: t("Talks to") }, (0, import_react61.createElement)(TargetMenu, { value: botId ? { botId } : null, roster, label: t("Talks to"), onPick: (next) => next?.botId && setBotId(next.botId) })),
+      (0, import_react61.createElement)(Row2, { label: t("Talks to") }, (0, import_react61.createElement)(TargetMenu, { value: botId ? { botId } : null, roster, label: t("Talks to"), disabled: busy, onPick: (next) => next?.botId && setBotId(next.botId) })),
       shown.login === "qr" ? null : shown.fields.map(fieldRow),
+      platform === "wecom" ? (0, import_react61.createElement)(WecomPolicy, { value: wecom, minutes, disabled: busy, onChange: (patch) => setWecom((current2) => ({ ...current2, ...patch })), onMinutesChange: setMinutes }) : null,
       shown.login === "qr" ? (0, import_react61.createElement)("div", { className: "bt-im-qr-row" }, (0, import_react61.createElement)(QrLogin, { actions, platform, botId, onDone: onBack })) : null,
       shown.login === "qr" ? null : (0, import_react61.createElement)(
         "div",
         { className: "bt-im-foot" },
         error ? (0, import_react61.createElement)("span", { className: "bt-im-error", role: "alert" }, hostText(error)) : (0, import_react61.createElement)("span"),
-        (0, import_react61.createElement)("button", { type: "button", className: "bt-send bt-soft-sm", disabled: busy || botId === "" || missing, onClick: add }, busy ? t("Connecting…") : t("Connect"))
+        (0, import_react61.createElement)("button", { type: "button", className: "bt-send bt-soft-sm", disabled: busy || botId === "" || missing || invalidMinutes, onClick: add }, busy ? t("Connecting…") : t("Connect"))
       )
     )
   );
@@ -64818,6 +64932,17 @@ function DetailView({ conn, status, roster, actions, onBack }) {
   const shown = platformOf(conn.platform);
   const { busy, error, run: run2 } = useRun();
   const [confirm, setConfirm] = (0, import_react61.useState)(null);
+  const wecom = { ...WECOM_POLICY_DEFAULTS, ...conn.wecom };
+  const [minutes, setMinutes] = (0, import_react61.useState)(String(wecom.idleMinutes));
+  (0, import_react61.useEffect)(() => setMinutes(String(wecom.idleMinutes)), [wecom.idleMinutes]);
+  const updatePolicy = (patch) => {
+    if (!busy && !readOnly) return run2(actions.imUpdate(conn.id, { wecom: patch }));
+  };
+  const commitMinutes = () => {
+    if (busy || readOnly) return;
+    if (validIdleMinutes(minutes) && Number(minutes) !== wecom.idleMinutes) void updatePolicy({ idleMinutes: Number(minutes) });
+    else setMinutes(String(wecom.idleMinutes));
+  };
   const state = stateOf(conn, status);
   const ask = (key, task) => {
     if (readOnly) return;
@@ -64853,7 +64978,8 @@ function DetailView({ conn, status, roster, actions, onBack }) {
           (0, import_react61.createElement)(Switch, { on: conn.enabled, label: t("Enabled"), disabled: busy || readOnly, onChange: (on) => run2(actions.imUpdate(conn.id, { enabled: on })) })
         )
       ),
-      (0, import_react61.createElement)(Row2, { label: t("Talks to") }, (0, import_react61.createElement)(TargetMenu, { value: conn.botId ? { botId: conn.botId } : null, roster, label: t("Talks to"), disabled: busy || readOnly, onPick: (next) => next?.botId && run2(actions.imUpdate(conn.id, { botId: next.botId })) }))
+      (0, import_react61.createElement)(Row2, { label: t("Talks to") }, (0, import_react61.createElement)(TargetMenu, { value: conn.botId ? { botId: conn.botId } : null, roster, label: t("Talks to"), disabled: busy || readOnly, onPick: (next) => next?.botId && run2(actions.imUpdate(conn.id, { botId: next.botId })) })),
+      conn.platform === "wecom" ? (0, import_react61.createElement)(WecomPolicy, { value: wecom, minutes, disabled: busy || readOnly, onChange: updatePolicy, onMinutesChange: setMinutes, onMinutesCommit: commitMinutes }) : null
     ),
     conn.requests.length > 0 ? (0, import_react61.createElement)(
       "section",

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { imConversationScope, needsNewImConversation } from '../../shared/wecom-policy.js'
+import { imConversationScope, needsNewImConversation, storedImPolicy } from '../../shared/im-policy.js'
 
 const reusable = task => task?.origin === 'im' && ['running', 'waiting_work', 'waiting_approval', 'completed'].includes(task.status)
 const fail = message => Object.assign(new Error(message), { code: 'bot/stale' })
@@ -15,7 +15,7 @@ export function imConversations(rt) {
     return run
   }
   const scopeOf = (conn, chatKey, senderId, binding, botId) => imConversationScope({ connId: conn.id, chatKey, senderId, binding }, botId)
-  const enabled = conn => conn.platform === 'wecom' && conn.wecom !== undefined
+  const enabled = (conn, botId) => conn.platform === 'wecom' && rt.botOf(botId)?.imPolicy !== undefined
   const pinned = taskId => Object.values(rt.state.im?.connections ?? {}).some(conn =>
     Object.values(conn.imConversations ?? {}).some(pointer => pointer.taskId === taskId)
     || Object.values(conn.imAdmissions ?? {}).some(entry => entry.taskId === taskId && entry.phase !== 'admitted'))
@@ -69,13 +69,14 @@ export function imConversations(rt) {
       if (entry === undefined) {
         const pointer = pointers[scope]
         const previous = pointer === undefined ? undefined : rt.taskById(pointer.taskId)?.task
-        const fresh = needsNewImConversation(conn.wecom, pointer, receivedAt) || !reusable(previous)
+        const fresh = needsNewImConversation(storedImPolicy(bot.imPolicy), pointer, receivedAt) || !reusable(previous)
         entry = admissions[requestId] = {
           scope, taskId: fresh ? `k_${randomBytes(6).toString('hex')}` : pointer.taskId,
           receivedAt, phase: 'reserved',
         }
         await rt.save({ required: true })
       }
+      if (!current()) throw fail('This IM binding is no longer active')
       if (entry.phase === 'admitted') return { sessionId: entry.sessionId, alreadyAdmitted: true }
       let task = rt.taskById(entry.taskId)?.task
       if (task === undefined) {
@@ -94,6 +95,7 @@ export function imConversations(rt) {
       entry.sessionId = task.sessionId
       entry.phase = 'session-ready'
       await rt.save({ required: true })
+      if (!current()) throw fail('This IM binding is no longer active')
       const result = await send(task.sessionId)
       if (result === undefined) return result
       const receivingSessionId = result.sessionId ?? task.sessionId

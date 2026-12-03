@@ -1,6 +1,13 @@
 // Japanese (ja) localization for DS Bot client and DSH settings namespaces.
 
 export const JA = {
+  "Incoming messages": "受信メッセージ",
+  "Currently WeCom only. Shared by this Bot's connections; does not approve tool calls.": "現在は WeCom のみが対象です。この Bot の接続間で設定を共有し、ツールの呼び出しは承認しません。",
+  "Existing routing stays unchanged until you save these settings.": "この設定を保存するまで、既存のメッセージの送信先は変わりません。",
+  "Previous connection settings conflict. Safe settings are active. Review and apply your choices.": "以前の接続設定が競合しています。安全な設定が有効です。内容を確認して適用してください。",
+  "Previous settings were invalid. Safe settings are active. Review and apply your choices.": "以前の設定は無効でした。安全な設定が有効です。内容を確認して適用してください。",
+  "Enter a whole number from 1 to 1440.": "1 から 1440 までの整数を入力してください。",
+  "Apply settings": "設定を適用",
   'Enter while running': '実行中の Enter',
   'Queue': 'キュー',
   'Steer': '割り込み',

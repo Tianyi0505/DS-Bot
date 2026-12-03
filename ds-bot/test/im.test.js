@@ -6044,33 +6044,36 @@ test('dispose drains an in-flight token card send and persists delivered state s
 })
 
 
-const wecomConnection = async (s, wecom = {}) => {
+const setImPolicy = (s, botId, patch = {}) => s.rt.updateBot(botId, { imPolicy: { autoApprove: false, sessionMode: 'reuse', idleMinutes: 30, ...patch } })
+const wecomConnection = async (s, imPolicy = {}) => {
   s.ctx.sessions.get = id => s.agentOf(id).session
   s.ctx.sessions.flush = async () => true
-  const view = await s.rt.imEndpoint('im-add', { platform: 'wecom', botId: 'a', fields: FIELDS.wecom, wecom })
+  await setImPolicy(s, 'a', imPolicy)
+  const view = await s.rt.imEndpoint('im-add', { platform: 'wecom', botId: 'a', fields: FIELDS.wecom })
   const conn = s.rt.state.im.connections[view.id]
   conn.paired.push({ id: 'u1', name: 'U1', at: 1 }, { id: 'u2', name: 'U2', at: 1 })
   await s.rt.save()
   return conn
 }
 
-test('WeCom policy validates partial updates without resetting other fields', async t => {
+test('Bot IM policy owns settings and connection payloads reject removed policy atomically', async t => {
   const s = await start({ platform: 'wecom' }); t.after(s.stop)
   const conn = await wecomConnection(s, { autoApprove: true, sessionMode: 'idle' })
-  assert.deepEqual(conn.wecom, { autoApprove: true, sessionMode: 'idle', idleMinutes: 30 })
-  await s.rt.imEndpoint('im-update', { id: conn.id, wecom: { idleMinutes: 45 } })
-  assert.deepEqual(conn.wecom, { autoApprove: true, sessionMode: 'idle', idleMinutes: 45 })
-  for (const wecom of [{ idleMinutes: 0 }, { idleMinutes: 1.1 }, { idleMinutes: '30' }, { idleMinutes: 1441 }, { sessionMode: 'bad' }, { autoApprove: 1 }, { unknown: true }, null]) {
-    await assert.rejects(s.rt.imEndpoint('im-update', { id: conn.id, wecom }))
+  const before = JSON.stringify(conn)
+  for (const wecom of [{}, null, undefined]) {
+    await assert.rejects(s.rt.imEndpoint('im-update', { id: conn.id, enabled: false, wecom }), /Bot settings/)
+    await assert.rejects(s.rt.imEndpoint('im-add', { platform: 'wecom', botId: 'a', fields: FIELDS.wecom, wecom }), /Bot settings/)
   }
-  assert.deepEqual(s.rt.imView().connections[0].wecom, conn.wecom)
+  assert.equal(JSON.stringify(conn), before)
+  assert.equal(Object.hasOwn(s.rt.imView().connections[0], 'wecom'), false)
+  assert.deepEqual(s.rt.state.bots.a.imPolicy, { autoApprove: true, sessionMode: 'idle', idleMinutes: 30 })
 })
 
-test('non-WeCom connections reject a WeCom policy', async t => {
+test('non-WeCom connections also reject removed connection policy', async t => {
   const s = await start(); t.after(s.stop)
   const conn = await add(s)
-  await assert.rejects(s.rt.imEndpoint('im-update', { id: conn.id, wecom: {} }), /only available/)
-  await assert.rejects(s.rt.imEndpoint('im-add', { platform: 'telegram', botId: 'a', fields: FIELDS.telegram, wecom: {} }), /only available/)
+  await assert.rejects(s.rt.imEndpoint('im-update', { id: conn.id, wecom: {} }), /Bot settings/)
+  await assert.rejects(s.rt.imEndpoint('im-add', { platform: 'telegram', botId: 'a', fields: FIELDS.telegram, wecom: {} }), /Bot settings/)
 })
 
 test('WeCom legacy routing remains foreground until policy is explicitly saved', async t => {
@@ -6080,10 +6083,192 @@ test('WeCom legacy routing remains foreground until policy is explicitly saved',
   conn.paired.push({ id: 'u1', at: 1 }); await s.rt.save()
   await dm(s, 'u1', 'legacy', { messageId: 'legacy' })
   assert.equal(s.prompts.at(-1).sessionId, 'a')
-  await s.rt.imEndpoint('im-update', { id: conn.id, wecom: {} })
+  await setImPolicy(s, 'a')
   await dm(s, 'u1', 'opt in', { messageId: 'optin' })
   assert.notEqual(s.prompts.at(-1).sessionId, 'a')
   assert.equal(s.rt.state.bots.a.sessionId, 'a')
+})
+
+test('Bot IM settings are independent and chat targets never grant automatic admission', async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  const conn = await wecomConnection(s, { sessionMode: 'new' })
+  await setImPolicy(s, 'b', { autoApprove: true, sessionMode: 'reuse' })
+  conn.chats['dm-u1'] = { kind: 'direct', target: { botId: 'b' } }
+  await dm(s, 'u1', 'target first', { messageId: 'target-1' })
+  const first = s.prompts.at(-1).sessionId
+  await dm(s, 'u1', 'target second', { messageId: 'target-2' })
+  assert.equal(s.prompts.at(-1).sessionId, first, 'actual Bot b policy reuses despite default a being new')
+  assert.equal(s.rt.taskBySession(first).bot.id, 'b')
+  conn.chats['dm-new'] = { kind: 'direct', target: { botId: 'b' } }
+  await dm(s, 'new', 'request')
+  assert.match(s.fake.sent.at(-1).text, /allow it in Settings/)
+  await s.rt.imAutoApprove()
+  assert.ok(conn.requests.some(request => request.id === 'new'))
+  assert.ok(!conn.paired.some(account => account.id === 'new'), 'open chat target cannot grant admission')
+  await s.rt.imEndpoint('im-update', { id: conn.id, botId: 'b' })
+  await s.rt.imAutoApprove()
+  assert.ok(conn.paired.some(account => account.id === 'new'), 'rebound default Bot supplies its own admission setting')
+  assert.equal(s.rt.state.bots.a.imPolicy.sessionMode, 'new')
+  assert.equal(s.rt.state.bots.b.imPolicy.sessionMode, 'reuse')
+})
+
+test('Bot IM rebind inherits destination settings without copying policy or changing old request allocation', async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  const conn = await wecomConnection(s, { sessionMode: 'reuse' })
+  await setImPolicy(s, 'b', { sessionMode: 'new' })
+  await dm(s, 'u1', 'a message', { messageId: 'a-message' })
+  const oldSid = s.prompts.at(-1).sessionId
+  await s.rt.imEndpoint('im-update', { id: conn.id, botId: 'b' })
+  const before = s.prompts.length
+  conn.seenInbound = []
+  await dm(s, 'u1', 'old redelivery', { messageId: 'a-message' })
+  assert.equal(s.prompts.length, before)
+  await dm(s, 'u1', 'b message', { messageId: 'b-message-1' })
+  const b1 = s.prompts.at(-1).sessionId
+  await dm(s, 'u1', 'b next', { messageId: 'b-message-2' })
+  const b2 = s.prompts.at(-1).sessionId
+  assert.notEqual(b1, oldSid)
+  assert.notEqual(b2, b1)
+  assert.equal(s.rt.taskBySession(b1).bot.id, 'b')
+  assert.equal(s.rt.taskBySession(b2).bot.id, 'b')
+  assert.equal(s.rt.state.bots.a.imPolicy.sessionMode, 'reuse')
+})
+
+test('Bot IM same-Bot connections keep independent source sessions under shared policy', async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  const first = await wecomConnection(s)
+  const firstHandler = s.fake.handlers
+  await firstHandler.onMessage({ chat: { key: 'dm-u1', kind: 'direct' }, sender: { id: 'u1' }, text: 'one', messageId: 'same' })
+  const one = s.prompts.at(-1).sessionId
+  const secondView = await add(s)
+  const second = s.rt.state.im.connections[secondView.id]
+  second.paired.push({ id: 'u1', at: 1 })
+  await dm(s, 'u1', 'two', { messageId: 'same' })
+  const two = s.prompts.at(-1).sessionId
+  assert.notEqual(one, two)
+  assert.notEqual(Object.keys(first.imConversations)[0], Object.keys(second.imConversations)[0])
+  await firstHandler.onMessage({ chat: { key: 'dm-u1', kind: 'direct' }, sender: { id: 'u1' }, text: 'one again', messageId: 'next' })
+  assert.equal(s.prompts.at(-1).sessionId, one)
+  await setImPolicy(s, 'a', { sessionMode: 'new' })
+  await dm(s, 'u1', 'new under shared setting', { messageId: 'next' })
+  assert.notEqual(s.prompts.at(-1).sessionId, two)
+})
+
+test('Bot IM policy changes preserve pending request reservation and old durable deduplication', async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  const conn = await wecomConnection(s, { sessionMode: 'reuse' })
+  const prompt = s.ctx.sessionController.prompt
+  let failing = true
+  s.ctx.sessionController.prompt = async request => { if (failing) throw new Error('mock not admitted'); return prompt(request) }
+  await dm(s, 'u1', 'pending', { messageId: 'pending' })
+  const reserved = s.rt.state.bots.a.tasks[0].sessionId
+  await setImPolicy(s, 'a', { sessionMode: 'new' })
+  failing = false
+  await dm(s, 'u1', 'retry pending', { messageId: 'pending' })
+  assert.equal(s.prompts.at(-1).sessionId, reserved)
+  assert.equal(s.rt.state.bots.a.tasks.length, 1)
+  await dm(s, 'u1', 'new', { messageId: 'fresh' })
+  assert.notEqual(s.prompts.at(-1).sessionId, reserved)
+  conn.seenInbound = []
+  const before = s.prompts.length
+  await dm(s, 'u1', 'old retry', { messageId: 'pending' })
+  assert.equal(s.prompts.length, before)
+})
+
+test('Bot IM actual legacy target stays foreground and rooms or other platforms ignore Bot policy', async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  const conn = await wecomConnection(s, { autoApprove: true, sessionMode: 'new' })
+  conn.chats['dm-u1'] = { kind: 'direct', target: { botId: 'b' } }
+  await dm(s, 'u1', 'legacy target', { messageId: 'legacy-b' })
+  assert.equal(s.prompts.at(-1).sessionId, 'b')
+  conn.chats['dm-u1'].target = { roomId: 'r1' }
+  await dm(s, 'u1', 'room', { messageId: 'room' })
+  assert.equal(s.prompts.at(-1).sessionId, 'r1')
+  const other = await start(); t.after(other.stop)
+  await setImPolicy(other, 'a', { autoApprove: true, sessionMode: 'new' })
+  const telegram = await add(other)
+  other.rt.state.im.connections[telegram.id].paired.push({ id: 'u1', at: 1 })
+  await dm(other, 'u1', 'telegram', { messageId: 'telegram' })
+  assert.equal(other.prompts.at(-1).sessionId, 'a')
+  await dm(other, 'unpaired', 'telegram request')
+  await other.rt.imAutoApprove()
+  assert.ok(!other.rt.state.im.connections[telegram.id].paired.some(account => account.id === 'unpaired'))
+})
+
+test('Bot IM policy review keeps source threads without granting automatic admission', async t => {
+  const seed = TEAM()
+  seed.bots.a.imPolicy = { autoApprove: true, sessionMode: 'new', idleMinutes: 1, migrationReview: 'conflict' }
+  const s = await start({ platform: 'wecom', seed }); t.after(s.stop)
+  s.ctx.sessions.get = id => s.agentOf(id).session
+  s.ctx.sessions.flush = async () => true
+  const view = await add(s)
+  const conn = s.rt.state.im.connections[view.id]
+  conn.paired.push({ id: 'u1', at: 1 })
+  await dm(s, 'u1', 'one', { messageId: 'review-1' })
+  const sid = s.prompts.at(-1).sessionId
+  await dm(s, 'u1', 'two', { messageId: 'review-2' })
+  assert.notEqual(sid, 'a')
+  assert.equal(s.prompts.at(-1).sessionId, sid)
+  await dm(s, 'new', 'request')
+  await s.rt.imAutoApprove()
+  assert.ok(!conn.paired.some(account => account.id === 'new'))
+  assert.equal(s.rt.state.bots.a.imPolicy.migrationReview, 'conflict')
+})
+
+test('Bot IM command gates and stop use resolved target source rather than the connection default', async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  const conn = await wecomConnection(s)
+  await setImPolicy(s, 'b', { sessionMode: 'reuse' })
+  conn.chats['dm-u1'] = { kind: 'direct', target: { botId: 'b' } }
+  await dm(s, 'u1', 'work', { messageId: 'command-work' })
+  const sid = s.prompts.at(-1).sessionId
+  await dm(s, 'u1', '/steer adjust', { messageId: 'command-steer' })
+  assert.equal(s.prompts.at(-1).sessionId, sid)
+  assert.equal(s.prompts.at(-1).mode, 'steer')
+  assert.equal(s.agentOf('a').followed, undefined)
+  assert.equal(s.agentOf('b').followed, undefined)
+  await dm(s, 'u1', '/bg', { messageId: 'command-bg' })
+  assert.equal(s.rt.state.bots.b.sessionId, 'b')
+  assert.equal(s.rt.state.bots.b.tasks.length, 1)
+  const stopped = []
+  s.rt.stopTask = async (botId, taskId) => { stopped.push({ botId, taskId }); return true }
+  s.rt.stopChat = async () => { assert.fail('independent IM stop must not stop a foreground Bot') }
+  await dm(s, 'u1', '/stop', { messageId: 'command-stop' })
+  assert.deepEqual(stopped, [{ botId: 'b', taskId: s.rt.taskBySession(sid).task.id }])
+})
+
+for (const change of ['rebind', 'opt-in']) test(`Bot IM aborts stale admission after upload await on ${change}`, async t => {
+  let entered
+  const ready = new Promise(resolve => { entered = resolve })
+  let release
+  const blocked = new Promise(resolve => { release = resolve })
+  const s = await start({ platform: 'wecom', services: { fileUploads: { uploadStream: async () => { entered(); await blocked; return { receiptId: 'mock-receipt' } } } } }); t.after(s.stop)
+  const view = change === 'rebind' ? await wecomConnection(s) : await add(s)
+  const conn = s.rt.state.im.connections[view.id]
+  if (change === 'opt-in') conn.paired.push({ id: 'u1', at: 1 })
+  const sending = dm(s, 'u1', 'file awaiting upload', { messageId: 'stale-upload', files: [{ name: 'a.txt', data: Buffer.from('mock') }] })
+  await ready
+  if (change === 'rebind') await s.rt.imEndpoint('im-update', { id: conn.id, botId: 'b' })
+  else await setImPolicy(s, 'a')
+  release()
+  await sending
+  assert.equal(s.prompts.length, 0, 'no business input may enter a stale target/policy session')
+})
+
+test('Bot IM automatic worker rechecks default policy after each awaited pairing', async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  const conn = await wecomConnection(s, { autoApprove: true })
+  conn.requests.push({ id: 'pending-1', chatKey: 'dm-pending-1', chatKind: 'direct' }, { id: 'pending-2', chatKey: 'dm-pending-2', chatKind: 'direct' })
+  const save = s.rt.save
+  s.rt.save = async options => {
+    const result = await save(options)
+    if (conn.paired.some(account => account.id === 'pending-1')) s.rt.state.bots.a.imPolicy = { autoApprove: false, sessionMode: 'reuse', idleMinutes: 30 }
+    return result
+  }
+  await s.rt.imAutoApprove()
+  assert.ok(conn.paired.some(account => account.id === 'pending-1'))
+  assert.ok(!conn.paired.some(account => account.id === 'pending-2'))
+  assert.ok(conn.requests.some(request => request.id === 'pending-2'))
 })
 
 test('WeCom idle uses receipt times, strict boundary, successful admission and source isolation', async t => {

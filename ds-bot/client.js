@@ -49,6 +49,13 @@ var ZH, HOST_ERRORS, HOST_ZH;
 var init_zh = __esm({
   "src/client/locales/zh.js"() {
     ZH = {
+      "Incoming messages": "传入消息",
+      "Currently WeCom only. Shared by this Bot's connections; does not approve tool calls.": "目前仅适用于企业微信。此 Bot 的多个连接共用这些设置，不会批准工具调用。",
+      "Existing routing stays unchanged until you save these settings.": "保存这些设置前，现有消息路由保持不变。",
+      "Previous connection settings conflict. Safe settings are active. Review and apply your choices.": "原有连接设置存在冲突。当前使用安全设置，请检查并应用你的选择。",
+      "Previous settings were invalid. Safe settings are active. Review and apply your choices.": "原有设置无效。当前使用安全设置，请检查并应用你的选择。",
+      "Enter a whole number from 1 to 1440.": "请输入 1 至 1440 之间的整数。",
+      "Apply settings": "应用设置",
       "Could not copy the message": "无法复制消息",
       "Reconnecting…": "正在重新连接…",
       "Reconnect": "重新连接",
@@ -3459,6 +3466,13 @@ var init_zh_tw = __esm({
     CHAR_MAP = /* @__PURE__ */ new Map();
     for (let i = 0; i < HANS.length; i++) CHAR_MAP.set(HANS[i], HANT[i]);
     DICT_OVERRIDES = {
+      "Incoming messages": "傳入訊息",
+      "Currently WeCom only. Shared by this Bot's connections; does not approve tool calls.": "目前僅適用於企業微信。此 Bot 的多個連線共用這些設定，不會核准工具呼叫。",
+      "Existing routing stays unchanged until you save these settings.": "儲存這些設定前，現有訊息路由保持不變。",
+      "Previous connection settings conflict. Safe settings are active. Review and apply your choices.": "原有連線設定存在衝突。目前使用安全設定，請檢查並套用你的選擇。",
+      "Previous settings were invalid. Safe settings are active. Review and apply your choices.": "原有設定無效。目前使用安全設定，請檢查並套用你的選擇。",
+      "Enter a whole number from 1 to 1440.": "請輸入 1 至 1440 之間的整數。",
+      "Apply settings": "套用設定",
       Revoke: "撤銷",
       "Automatically allow accounts": "自動允許新帳號",
       "Every second, automatically allow new accounts. Anyone who can contact this bot can access it.": "每秒自動允許所有新帳號。任何能聯絡此機器人的帳號都可存取。",
@@ -3484,6 +3498,13 @@ var JA, HOST_ERRORS_JA, DSH_JA;
 var init_ja = __esm({
   "src/client/locales/ja.js"() {
     JA = {
+      "Incoming messages": "受信メッセージ",
+      "Currently WeCom only. Shared by this Bot's connections; does not approve tool calls.": "現在は WeCom のみが対象です。この Bot の接続間で設定を共有し、ツールの呼び出しは承認しません。",
+      "Existing routing stays unchanged until you save these settings.": "この設定を保存するまで、既存のメッセージの送信先は変わりません。",
+      "Previous connection settings conflict. Safe settings are active. Review and apply your choices.": "以前の接続設定が競合しています。安全な設定が有効です。内容を確認して適用してください。",
+      "Previous settings were invalid. Safe settings are active. Review and apply your choices.": "以前の設定は無効でした。安全な設定が有効です。内容を確認して適用してください。",
+      "Enter a whole number from 1 to 1440.": "1 から 1440 までの整数を入力してください。",
+      "Apply settings": "設定を適用",
       "Enter while running": "実行中の Enter",
       "Queue": "キュー",
       "Steer": "割り込み",
@@ -7383,6 +7404,13 @@ var KO, HOST_ERRORS_KO, DSH_KO;
 var init_ko = __esm({
   "src/client/locales/ko.js"() {
     KO = {
+      "Incoming messages": "수신 메시지",
+      "Currently WeCom only. Shared by this Bot's connections; does not approve tool calls.": "현재 WeCom에만 적용됩니다. 이 Bot의 연결들이 설정을 공유하며 도구 호출을 승인하지는 않습니다.",
+      "Existing routing stays unchanged until you save these settings.": "이 설정을 저장하기 전까지 기존 메시지 라우팅은 변경되지 않습니다.",
+      "Previous connection settings conflict. Safe settings are active. Review and apply your choices.": "이전 연결 설정이 충돌합니다. 안전한 설정이 적용 중입니다. 원하는 설정을 검토하고 적용하세요.",
+      "Previous settings were invalid. Safe settings are active. Review and apply your choices.": "이전 설정이 유효하지 않았습니다. 안전한 설정이 적용 중입니다. 원하는 설정을 검토하고 적용하세요.",
+      "Enter a whole number from 1 to 1440.": "1부터 1440 사이의 정수를 입력하세요.",
+      "Apply settings": "설정 적용",
       "Enter while running": "실행 중 Enter",
       "Queue": "대기열",
       "Steer": "즉시 개입",
@@ -11327,6 +11355,13 @@ var ES, HOST_ERRORS_ES, DSH_ES;
 var init_es = __esm({
   "src/client/locales/es.js"() {
     ES = {
+      "Incoming messages": "Mensajes entrantes",
+      "Currently WeCom only. Shared by this Bot's connections; does not approve tool calls.": "Actualmente solo WeCom. Todas las conexiones de este Bot comparten estos ajustes; no aprueban llamadas a herramientas.",
+      "Existing routing stays unchanged until you save these settings.": "El enrutamiento actual no cambia hasta que guardes estos ajustes.",
+      "Previous connection settings conflict. Safe settings are active. Review and apply your choices.": "Los ajustes anteriores de las conexiones entran en conflicto. Se usan ajustes seguros. Revisa y aplica tus opciones.",
+      "Previous settings were invalid. Safe settings are active. Review and apply your choices.": "Los ajustes anteriores no eran válidos. Se usan ajustes seguros. Revisa y aplica tus opciones.",
+      "Enter a whole number from 1 to 1440.": "Introduce un número entero del 1 al 1440.",
+      "Apply settings": "Aplicar ajustes",
       "Enter while running": "Enter al ejecutar",
       "Queue": "En cola",
       "Steer": "Intervenir",
@@ -15271,6 +15306,13 @@ var FR, HOST_ERRORS_FR, DSH_FR;
 var init_fr = __esm({
   "src/client/locales/fr.js"() {
     FR = {
+      "Incoming messages": "Messages entrants",
+      "Currently WeCom only. Shared by this Bot's connections; does not approve tool calls.": "WeCom uniquement pour le moment. Ces réglages sont partagés par les connexions de ce Bot et ne valident pas les appels aux outils.",
+      "Existing routing stays unchanged until you save these settings.": "Le routage existant reste inchangé tant que vous ne sauvegardez pas ces réglages.",
+      "Previous connection settings conflict. Safe settings are active. Review and apply your choices.": "Les anciens réglages des connexions sont en conflit. Des réglages sûrs sont actifs. Vérifiez et appliquez vos choix.",
+      "Previous settings were invalid. Safe settings are active. Review and apply your choices.": "Les anciens réglages étaient invalides. Des réglages sûrs sont actifs. Vérifiez et appliquez vos choix.",
+      "Enter a whole number from 1 to 1440.": "Saisissez un nombre entier de 1 à 1440.",
+      "Apply settings": "Appliquer les réglages",
       "Enter while running": "Entrée en cours d’exécution",
       "Queue": "File d’attente",
       "Steer": "Intervenir",
@@ -19170,6 +19212,13 @@ var DE, HOST_ERRORS_DE, DSH_DE;
 var init_de = __esm({
   "src/client/locales/de.js"() {
     DE = {
+      "Incoming messages": "Eingehende Nachrichten",
+      "Currently WeCom only. Shared by this Bot's connections; does not approve tool calls.": "Derzeit nur WeCom. Diese Einstellungen gelten für alle Verbindungen dieses Bots und genehmigen keine Werkzeugaufrufe.",
+      "Existing routing stays unchanged until you save these settings.": "Die bisherige Weiterleitung bleibt erhalten, bis du diese Einstellungen speicherst.",
+      "Previous connection settings conflict. Safe settings are active. Review and apply your choices.": "Bisherige Verbindungseinstellungen widersprechen sich. Sichere Einstellungen sind aktiv. Prüfe und übernimm deine Auswahl.",
+      "Previous settings were invalid. Safe settings are active. Review and apply your choices.": "Bisherige Einstellungen waren ungültig. Sichere Einstellungen sind aktiv. Prüfe und übernimm deine Auswahl.",
+      "Enter a whole number from 1 to 1440.": "Gib eine ganze Zahl von 1 bis 1440 ein.",
+      "Apply settings": "Einstellungen übernehmen",
       "Enter while running": "Enter während der Ausführung",
       "Queue": "Warteschlange",
       "Steer": "Eingreifen",
@@ -48195,6 +48244,78 @@ body[data-bt-effects=off] :is(.bt-swatch,.bt-look-theme){animation:none;transiti
 button[data-armed]{color:var(--bt-warn)}
 `;
 
+// src/shared/im-policy.js
+var IM_POLICY_DEFAULTS = Object.freeze({ autoApprove: false, sessionMode: "reuse", idleMinutes: 30 });
+function parseImPolicy(given) {
+  if (given === null || typeof given !== "object" || Array.isArray(given)) throw new Error("IM policy must be an object");
+  for (const key of Object.keys(given)) {
+    if (!Object.hasOwn(IM_POLICY_DEFAULTS, key)) throw new Error(`Unknown IM policy field: ${key}`);
+  }
+  for (const key of Object.keys(IM_POLICY_DEFAULTS)) {
+    if (!Object.hasOwn(given, key)) throw new Error(`IM policy requires ${key}`);
+  }
+  if (typeof given.autoApprove !== "boolean") throw new Error("autoApprove must be a boolean");
+  if (!["reuse", "new", "idle"].includes(given.sessionMode)) throw new Error("sessionMode must be reuse, new or idle");
+  if (!Number.isInteger(given.idleMinutes) || given.idleMinutes < 1 || given.idleMinutes > 1440) throw new Error("idleMinutes must be an integer from 1 to 1440");
+  return { autoApprove: given.autoApprove, sessionMode: given.sessionMode, idleMinutes: given.idleMinutes };
+}
+var review = (migrationReview) => ({ ...IM_POLICY_DEFAULTS, migrationReview });
+function storedImPolicy(given) {
+  if (given !== null && typeof given === "object" && !Array.isArray(given) && ["conflict", "invalid"].includes(given.migrationReview) && Object.keys(given).every((key) => key === "migrationReview" || Object.hasOwn(IM_POLICY_DEFAULTS, key))) return review(given.migrationReview);
+  try {
+    return parseImPolicy(given);
+  } catch {
+    return review("invalid");
+  }
+}
+function migrateImPolicies(bots, connections = {}) {
+  const policies = {};
+  const legacyConnections = [];
+  const candidates = /* @__PURE__ */ new Map();
+  for (const [id, conn] of Object.entries(connections)) {
+    if (conn === null || typeof conn !== "object") continue;
+    if (Object.hasOwn(conn, "wecom")) legacyConnections.push(id);
+    if (conn.platform !== "wecom") continue;
+    let policy;
+    if (Object.hasOwn(conn, "wecom")) {
+      try {
+        if (conn.wecom === null || typeof conn.wecom !== "object" || Array.isArray(conn.wecom)) throw new Error("Invalid legacy policy");
+        policy = parseImPolicy({ ...IM_POLICY_DEFAULTS, ...conn.wecom });
+      } catch {
+        policy = review("invalid");
+      }
+    }
+    const refs = /* @__PURE__ */ new Set([conn.botId, ...Object.values(conn.chats ?? {}).map((chat) => chat?.target?.botId)]);
+    for (const botId of refs) {
+      if (!Object.hasOwn(bots, botId)) continue;
+      if (!candidates.has(botId)) candidates.set(botId, []);
+      candidates.get(botId).push({ policy, defaultBinding: conn.botId === botId });
+    }
+  }
+  for (const [id, bot] of Object.entries(bots)) {
+    if (Object.hasOwn(bot, "imPolicy")) {
+      policies[id] = storedImPolicy(bot.imPolicy);
+      continue;
+    }
+    const refs = candidates.get(id) ?? [];
+    if (!refs.some((ref) => ref.policy !== void 0)) continue;
+    if (refs.some((ref) => ref.policy?.migrationReview === "invalid")) {
+      policies[id] = review("invalid");
+      continue;
+    }
+    const first = refs[0].policy;
+    const defaults = refs.filter((ref) => ref.defaultBinding);
+    if (refs.some((ref) => ref.policy === void 0 || ref.policy.sessionMode !== first?.sessionMode || ref.policy.idleMinutes !== first?.idleMinutes) || defaults.some((ref) => ref.policy.autoApprove !== defaults[0].policy.autoApprove)) {
+      policies[id] = review("conflict");
+      continue;
+    }
+    policies[id] = { ...first, autoApprove: defaults.length > 0 && defaults.every((ref) => ref.policy.autoApprove) };
+  }
+  return { policies, legacyConnections };
+}
+var imConversationScope = (origin, botId) => JSON.stringify([origin.connId, origin.chatKey, origin.senderId, origin.binding, botId]);
+var needsNewImConversation = (policy, pointer2, receivedAt) => pointer2 === void 0 || policy.sessionMode === "new" || policy.sessionMode === "idle" && receivedAt - pointer2.lastBusinessReceivedAt > policy.idleMinutes * 6e4;
+
 // src/client/approval-settings.js
 var import_react31 = require("react");
 var LABELS = { allow: "Approved once", reject: "Rejected", manual: "Manual review", cancelled: "Cancelled" };
@@ -48310,6 +48431,110 @@ function SwitchRow({ label, hint, on, disabled, onChange }) {
     { className: "bt-set-row bt-bs-row" },
     (0, import_react32.createElement)("span", { className: "bt-set-copy" }, (0, import_react32.createElement)("span", { className: "bt-bs-label" }, label), hint ? (0, import_react32.createElement)("span", { className: "bt-set-hint" }, hint) : null),
     (0, import_react32.createElement)(Switch, { on, label, disabled, onChange })
+  );
+}
+var validIdleMinutes = (text) => String(text).trim() !== "" && Number.isInteger(Number(text)) && Number(text) >= 1 && Number(text) <= 1440;
+function IncomingMessagesCard({ bot, actions, readOnly = false }) {
+  const saved = bot.imPolicy ?? IM_POLICY_DEFAULTS;
+  const review2 = saved.migrationReview;
+  const [draft, setDraft] = (0, import_react32.useState)(null);
+  const [minutes, setMinutes] = (0, import_react32.useState)(String(saved.idleMinutes));
+  const [pending, setPending] = (0, import_react32.useState)(false);
+  const [error, setError] = (0, import_react32.useState)(null);
+  const saving = (0, import_react32.useRef)(false);
+  (0, import_react32.useEffect)(() => {
+    setDraft(null);
+    setMinutes(String(saved.idleMinutes));
+    setError(null);
+  }, [bot.id, saved.autoApprove, saved.sessionMode, saved.idleMinutes, review2]);
+  const value = review2 ? draft ?? IM_POLICY_DEFAULTS : saved;
+  const disabled = readOnly || pending;
+  const invalidMinutes = !validIdleMinutes(minutes);
+  const save = (next) => {
+    if (readOnly || saving.current || !validIdleMinutes(next.idleMinutes)) return;
+    saving.current = true;
+    setPending(true);
+    setError(null);
+    const imPolicy = { autoApprove: next.autoApprove, sessionMode: next.sessionMode, idleMinutes: Number(next.idleMinutes) };
+    void Promise.resolve().then(() => actions.updateBot(bot.id, { imPolicy })).catch((failure) => setError(failure?.message ?? String(failure))).finally(() => {
+      saving.current = false;
+      setPending(false);
+    });
+  };
+  const change = (patch) => {
+    if (disabled || saving.current) return;
+    const next = { autoApprove: value.autoApprove, sessionMode: value.sessionMode, idleMinutes: value.idleMinutes, ...patch };
+    if (review2) setDraft(next);
+    else if (!invalidMinutes) save({ ...next, idleMinutes: Number(minutes) });
+  };
+  const commitMinutes = () => {
+    if (!review2 && !invalidMinutes && Number(minutes) !== saved.idleMinutes) save({ ...value, idleMinutes: Number(minutes) });
+  };
+  return (0, import_react32.createElement)(
+    Card2,
+    { title: t("Incoming messages") },
+    (0, import_react32.createElement)(
+      "div",
+      { className: "bt-set-row bt-bs-stack" },
+      (0, import_react32.createElement)("span", { className: "bt-set-hint" }, t("Currently WeCom only. Shared by this Bot's connections; does not approve tool calls.")),
+      bot.imPolicy === void 0 ? (0, import_react32.createElement)("span", { className: "bt-set-hint" }, t("Existing routing stays unchanged until you save these settings.")) : null,
+      review2 ? (0, import_react32.createElement)("span", { className: "bt-policy-review", role: "alert" }, review2 === "conflict" ? t("Previous connection settings conflict. Safe settings are active. Review and apply your choices.") : t("Previous settings were invalid. Safe settings are active. Review and apply your choices.")) : null
+    ),
+    (0, import_react32.createElement)(SwitchRow, {
+      label: t("Automatically allow accounts"),
+      hint: t("Every second, automatically allow new accounts. Anyone who can contact this bot can access it."),
+      on: value.autoApprove,
+      disabled,
+      onChange: (autoApprove) => change({ autoApprove })
+    }),
+    (0, import_react32.createElement)(
+      Row,
+      { label: t("Session mode"), hint: t("For regular messages only. Card replies stay with their original task."), stack: true },
+      (0, import_react32.createElement)(
+        Segmented,
+        { label: t("Session mode"), value: value.sessionMode },
+        [["reuse", "Reuse session"], ["new", "Always new"], ["idle", "After inactivity"]].map(([id, label]) => (0, import_react32.createElement)("button", {
+          key: id,
+          type: "button",
+          "aria-label": t(label),
+          "aria-pressed": value.sessionMode === id,
+          disabled,
+          onClick: () => change({ sessionMode: id })
+        }, t(label)))
+      )
+    ),
+    value.sessionMode === "idle" ? (0, import_react32.createElement)(
+      Row,
+      { label: t("Inactivity (minutes)"), hint: invalidMinutes ? t("Enter a whole number from 1 to 1440.") : t("Start a new session only after more than this many minutes without a regular message.") },
+      (0, import_react32.createElement)("input", {
+        className: "bt-bs-input",
+        type: "number",
+        min: 1,
+        max: 1440,
+        step: 1,
+        "aria-label": t("Inactivity (minutes)"),
+        "aria-invalid": invalidMinutes || void 0,
+        disabled,
+        value: minutes,
+        onChange: (event) => {
+          if (!disabled && !saving.current) setMinutes(event.target.value);
+        },
+        onBlur: commitMinutes,
+        onKeyDown: (event) => {
+          if (event.key === "Enter" && !event.nativeEvent?.isComposing && event.keyCode !== 229) {
+            event.preventDefault();
+            event.currentTarget.blur();
+          }
+        }
+      })
+    ) : null,
+    error ? (0, import_react32.createElement)("div", { className: "bt-set-row bt-policy-error", role: "alert" }, hostText(error)) : null,
+    review2 ? (0, import_react32.createElement)("div", { className: "bt-set-row" }, (0, import_react32.createElement)("button", {
+      type: "button",
+      className: "bt-send bt-soft-sm",
+      disabled: disabled || invalidMinutes,
+      onClick: () => save({ ...value, idleMinutes: Number(minutes) })
+    }, t("Apply settings"))) : null
   );
 }
 function modelHint(bot, roster) {
@@ -48576,6 +48801,7 @@ function BotSettingsForm({ bot, roster, actions, run: run2 }) {
       bot.private === true || bot.engine !== void 0 ? null : (0, import_react32.createElement)(ExtraFolders, { value: bot.extraDirs, actions, run: run2, disabled: readOnly, onSave: (extraDirs) => save({ extraDirs }) })
     ),
     (0, import_react32.createElement)(ApprovalSettings, { target: bot, roster, Card: Card2 }),
+    (0, import_react32.createElement)(IncomingMessagesCard, { key: bot.id, bot, actions, readOnly }),
     (0, import_react32.createElement)(
       Card2,
       { title: t("Privacy") },
@@ -48660,6 +48886,8 @@ var BOT_SETTINGS_CSS = `
 .bt-bs-sub{font-size:13px;line-height:18px;color:var(--bt-ink-2)}
 .bt-bs .bt-avedit{left:-4px;transform:none;width:min(304px,100cqi,calc(100vw - 32px))}
 .bt-bs-row{min-height:48px}
+.bt-policy-review{font-size:12px;line-height:16px;color:var(--bt-warn)}
+.bt-policy-error{font-size:12px;line-height:16px;color:var(--bt-danger)}
 label.bt-bs-row{cursor:text}
 .bt-bs-row>.bt-set-copy{flex:1 1 auto;min-width:0}
 .bt-bs-label{font-size:13px;line-height:18px;font-weight:500}
@@ -64569,23 +64797,6 @@ var createDataURL = function(width, height, getPixel) {
 var qrcode_default = qrcode;
 var stringToBytes = qrcode.stringToBytes;
 
-// src/shared/wecom-policy.js
-var WECOM_POLICY_DEFAULTS = Object.freeze({ autoApprove: false, sessionMode: "reuse", idleMinutes: 30 });
-function updateWecomPolicy(platform, given, base) {
-  if (given === void 0) return base;
-  if (platform !== "wecom") throw new Error("WeCom policy is only available for Enterprise WeChat");
-  if (given === null || typeof given !== "object" || Array.isArray(given)) throw new Error("WeCom policy must be an object");
-  for (const key of Object.keys(given)) {
-    if (!Object.hasOwn(WECOM_POLICY_DEFAULTS, key)) throw new Error(`Unknown WeCom policy field: ${key}`);
-  }
-  if (Object.hasOwn(given, "autoApprove") && typeof given.autoApprove !== "boolean") throw new Error("autoApprove must be a boolean");
-  if (Object.hasOwn(given, "sessionMode") && !["reuse", "new", "idle"].includes(given.sessionMode)) throw new Error("sessionMode must be reuse, new or idle");
-  if (Object.hasOwn(given, "idleMinutes") && (!Number.isInteger(given.idleMinutes) || given.idleMinutes < 1 || given.idleMinutes > 1440)) throw new Error("idleMinutes must be an integer from 1 to 1440");
-  return { ...WECOM_POLICY_DEFAULTS, ...base, ...given };
-}
-var imConversationScope = (origin, botId) => JSON.stringify([origin.connId, origin.chatKey, origin.senderId, origin.binding, botId]);
-var needsNewImConversation = (policy, pointer2, receivedAt) => pointer2 === void 0 || policy.sessionMode === "new" || policy.sessionMode === "idle" && receivedAt - pointer2.lastBusinessReceivedAt > policy.idleMinutes * 6e4;
-
 // src/client/im-page.js
 var import_react61 = require("react");
 var import_react_dom13 = require("react-dom");
@@ -64708,34 +64919,6 @@ function Row2({ label, hint, children, className }) {
     (0, import_react61.createElement)("span", { className: "bt-set-control bt-im-control" }, children)
   );
 }
-var validIdleMinutes = (text) => String(text).trim() !== "" && Number.isInteger(Number(text)) && Number(text) >= 1 && Number(text) <= 1440;
-function WecomPolicy({ value, minutes, disabled, onChange, onMinutesChange, onMinutesCommit }) {
-  return (0, import_react61.createElement)(
-    import_react61.Fragment,
-    null,
-    (0, import_react61.createElement)(
-      Row2,
-      { label: t("Automatically allow accounts"), hint: t("Every second, automatically allow new accounts. Anyone who can contact this bot can access it.") },
-      (0, import_react61.createElement)(Switch, { on: value.autoApprove, label: t("Automatically allow accounts"), disabled, onChange: (autoApprove) => onChange({ autoApprove }) })
-    ),
-    (0, import_react61.createElement)(
-      Row2,
-      { label: t("Session mode"), hint: t("For regular messages only. Card replies stay with their original task.") },
-      (0, import_react61.createElement)(
-        Segmented,
-        { label: t("Session mode"), value: value.sessionMode },
-        [["reuse", "Reuse session"], ["new", "Always new"], ["idle", "After inactivity"]].map(([id, label]) => (0, import_react61.createElement)("button", { key: id, type: "button", "aria-pressed": value.sessionMode === id, disabled, onClick: () => onChange({ sessionMode: id }) }, t(label)))
-      )
-    ),
-    value.sessionMode === "idle" ? (0, import_react61.createElement)(
-      Row2,
-      { label: t("Inactivity (minutes)"), hint: t("Start a new session only after more than this many minutes without a regular message.") },
-      (0, import_react61.createElement)("input", { className: "bt-input bt-set-number", type: "number", min: 1, max: 1440, step: 1, "aria-label": t("Inactivity (minutes)"), "aria-invalid": !validIdleMinutes(minutes) || void 0, disabled, value: minutes, onChange: (event) => onMinutesChange(event.target.value), onBlur: onMinutesCommit, onKeyDown: (event) => {
-        if (event.key === "Enter" && !event.nativeEvent?.isComposing) event.target.blur();
-      } })
-    ) : null
-  );
-}
 function Subview2({ title, onBack, children }) {
   return (0, import_react61.createElement)(
     "div",
@@ -64832,15 +65015,11 @@ function AddView({ platform, roster, actions, onBack }) {
   const [botId, setBotId] = (0, import_react61.useState)(roster.bots[0]?.id ?? "");
   const [busy, setBusy] = (0, import_react61.useState)(false);
   const [error, setError] = (0, import_react61.useState)(null);
-  const [wecom, setWecom] = (0, import_react61.useState)(WECOM_POLICY_DEFAULTS);
-  const [minutes, setMinutes] = (0, import_react61.useState)(String(WECOM_POLICY_DEFAULTS.idleMinutes));
   const set = (key, value) => setFields((current2) => ({ ...current2, [key]: value }));
-  const invalidMinutes = platform === "wecom" && wecom.sessionMode === "idle" && !validIdleMinutes(minutes);
   const missing = shown.fields.some((field) => !field.options && String(fields[field.key] ?? "").trim() === "");
   const add = () => {
-    if (busy || botId === "" || missing || invalidMinutes) return;
+    if (busy || botId === "" || missing) return;
     const payload = { platform, botId, fields };
-    if (platform === "wecom") payload.wecom = { ...wecom, idleMinutes: validIdleMinutes(minutes) ? Number(minutes) : WECOM_POLICY_DEFAULTS.idleMinutes };
     setBusy(true);
     setError(null);
     void Promise.resolve(actions.imAdd(payload)).then(() => onBack()).catch((failure) => setError(failure?.message ?? String(failure))).finally(() => setBusy(false));
@@ -64876,13 +65055,12 @@ function AddView({ platform, roster, actions, onBack }) {
       { className: "bt-set-card bt-im-form" },
       (0, import_react61.createElement)(Row2, { label: t("Talks to") }, (0, import_react61.createElement)(TargetMenu, { value: botId ? { botId } : null, roster, label: t("Talks to"), disabled: busy, onPick: (next) => next?.botId && setBotId(next.botId) })),
       shown.login === "qr" ? null : shown.fields.map(fieldRow),
-      platform === "wecom" ? (0, import_react61.createElement)(WecomPolicy, { value: wecom, minutes, disabled: busy, onChange: (patch) => setWecom((current2) => ({ ...current2, ...patch })), onMinutesChange: setMinutes }) : null,
       shown.login === "qr" ? (0, import_react61.createElement)("div", { className: "bt-im-qr-row" }, (0, import_react61.createElement)(QrLogin, { actions, platform, botId, onDone: onBack })) : null,
       shown.login === "qr" ? null : (0, import_react61.createElement)(
         "div",
         { className: "bt-im-foot" },
         error ? (0, import_react61.createElement)("span", { className: "bt-im-error", role: "alert" }, hostText(error)) : (0, import_react61.createElement)("span"),
-        (0, import_react61.createElement)("button", { type: "button", className: "bt-send bt-soft-sm", disabled: busy || botId === "" || missing || invalidMinutes, onClick: add }, busy ? t("Connecting…") : t("Connect"))
+        (0, import_react61.createElement)("button", { type: "button", className: "bt-send bt-soft-sm", disabled: busy || botId === "" || missing, onClick: add }, busy ? t("Connecting…") : t("Connect"))
       )
     )
   );
@@ -64932,17 +65110,6 @@ function DetailView({ conn, status, roster, actions, onBack }) {
   const shown = platformOf(conn.platform);
   const { busy, error, run: run2 } = useRun();
   const [confirm, setConfirm] = (0, import_react61.useState)(null);
-  const wecom = { ...WECOM_POLICY_DEFAULTS, ...conn.wecom };
-  const [minutes, setMinutes] = (0, import_react61.useState)(String(wecom.idleMinutes));
-  (0, import_react61.useEffect)(() => setMinutes(String(wecom.idleMinutes)), [wecom.idleMinutes]);
-  const updatePolicy = (patch) => {
-    if (!busy && !readOnly) return run2(actions.imUpdate(conn.id, { wecom: patch }));
-  };
-  const commitMinutes = () => {
-    if (busy || readOnly) return;
-    if (validIdleMinutes(minutes) && Number(minutes) !== wecom.idleMinutes) void updatePolicy({ idleMinutes: Number(minutes) });
-    else setMinutes(String(wecom.idleMinutes));
-  };
   const state = stateOf(conn, status);
   const ask = (key, task) => {
     if (readOnly) return;
@@ -64979,7 +65146,11 @@ function DetailView({ conn, status, roster, actions, onBack }) {
         )
       ),
       (0, import_react61.createElement)(Row2, { label: t("Talks to") }, (0, import_react61.createElement)(TargetMenu, { value: conn.botId ? { botId: conn.botId } : null, roster, label: t("Talks to"), disabled: busy || readOnly, onPick: (next) => next?.botId && run2(actions.imUpdate(conn.id, { botId: next.botId })) })),
-      conn.platform === "wecom" ? (0, import_react61.createElement)(WecomPolicy, { value: wecom, minutes, disabled: busy || readOnly, onChange: updatePolicy, onMinutesChange: setMinutes, onMinutesCommit: commitMinutes }) : null
+      conn.platform === "wecom" && conn.botId && typeof actions.openSettings === "function" ? (0, import_react61.createElement)(
+        Row2,
+        { label: t("Incoming messages") },
+        (0, import_react61.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", onClick: () => actions.openSettings("bots", conn.botId) }, t("Edit Bot"))
+      ) : null
     ),
     conn.requests.length > 0 ? (0, import_react61.createElement)(
       "section",

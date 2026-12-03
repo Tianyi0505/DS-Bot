@@ -8,6 +8,7 @@ import { cleanAvatarImage } from './avatar.js'
 import { ROOM_MAX_MEMBERS, ROOM_MODES, ROOM_NAME_MAX, ROOM_NOTICE_MAX, ROOM_TODO_MAX, ROOM_TODO_TEXT_MAX, SECTION_COLORS, SECTION_NAME_MAX } from './constants.js'
 import { currentColor, isColor, normalize, unquote } from './text.js'
 import { nameProblem } from '../shared/mentions.js'
+import { parseImPolicy } from '../shared/im-policy.js'
 
 const BROWSER_GRANT_KINDS = new Set(['post', 'upload', 'download', 'delete', '*'])
 export const API_ACTOR = Symbol('external API')
@@ -663,6 +664,9 @@ export function install(rt) {
   }
 
   async function updateBot(id, patch, actorId, fromSessionId) {
+    const hasImPolicy = Object.hasOwn(patch, 'imPolicy')
+    if (hasImPolicy && actorId !== undefined) throw new Error('Only the user can change incoming-message settings')
+    const imPolicy = hasImPolicy ? parseImPolicy(patch.imPolicy) : undefined
     const bot = liveBot(id)
     if (bot === undefined) throw new Error('Unknown Bot')
     if (patch.permission !== undefined && actorId !== undefined) throw new Error('Only the user can change approval and sandbox settings')
@@ -766,6 +770,7 @@ export function install(rt) {
       else bot.effort = effortId
       modelChanged = true
     }
+    if (imPolicy !== undefined) bot.imPolicy = imPolicy
     if (patch.permission !== undefined) await rt.setPermission(bot, patch.permission)
     if (browserGrants !== undefined) {
       if (browserGrants === null) delete bot.browserGrants

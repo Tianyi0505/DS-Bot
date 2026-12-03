@@ -1,6 +1,13 @@
 // Simplified Chinese (zh) localization for DS Bot client and host messages.
 
 export const ZH = {
+  "Incoming messages": "传入消息",
+  "Currently WeCom only. Shared by this Bot's connections; does not approve tool calls.": "目前仅适用于企业微信。此 Bot 的多个连接共用这些设置，不会批准工具调用。",
+  "Existing routing stays unchanged until you save these settings.": "保存这些设置前，现有消息路由保持不变。",
+  "Previous connection settings conflict. Safe settings are active. Review and apply your choices.": "原有连接设置存在冲突。当前使用安全设置，请检查并应用你的选择。",
+  "Previous settings were invalid. Safe settings are active. Review and apply your choices.": "原有设置无效。当前使用安全设置，请检查并应用你的选择。",
+  "Enter a whole number from 1 to 1440.": "请输入 1 至 1440 之间的整数。",
+  "Apply settings": "应用设置",
   'Could not copy the message': '无法复制消息',
   'Reconnecting…': '正在重新连接…',
   'Reconnect': '重新连接',

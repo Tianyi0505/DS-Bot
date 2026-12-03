@@ -1,6 +1,13 @@
 // Spanish (es) localization for DS Bot client and DSH settings namespaces.
 
 export const ES = {
+  "Incoming messages": "Mensajes entrantes",
+  "Currently WeCom only. Shared by this Bot's connections; does not approve tool calls.": "Actualmente solo WeCom. Todas las conexiones de este Bot comparten estos ajustes; no aprueban llamadas a herramientas.",
+  "Existing routing stays unchanged until you save these settings.": "El enrutamiento actual no cambia hasta que guardes estos ajustes.",
+  "Previous connection settings conflict. Safe settings are active. Review and apply your choices.": "Los ajustes anteriores de las conexiones entran en conflicto. Se usan ajustes seguros. Revisa y aplica tus opciones.",
+  "Previous settings were invalid. Safe settings are active. Review and apply your choices.": "Los ajustes anteriores no eran válidos. Se usan ajustes seguros. Revisa y aplica tus opciones.",
+  "Enter a whole number from 1 to 1440.": "Introduce un número entero del 1 al 1440.",
+  "Apply settings": "Aplicar ajustes",
   'Enter while running': 'Enter al ejecutar',
   'Queue': 'En cola',
   'Steer': 'Intervenir',

@@ -171,9 +171,9 @@ async function realImLoop(t, sessionMode) {
     return result
   }
   await rt.load()
+  await rt.updateBot('a', { imPolicy: { autoApprove: false, sessionMode, idleMinutes: 30 } })
   const connection = await rt.imEndpoint('im-add', {
     platform: 'wecom', botId: 'a', fields: { botId: 'wecom-test', secret: 'mock-not-a-secret' },
-    wecom: { autoApprove: false, sessionMode, idleMinutes: 30 },
   })
   const conn = () => rt.state.im.connections[connection.id]
   conn().paired.push({ id: 'u1', name: 'Test User', at: 1 })

@@ -75,6 +75,13 @@ for (let i = 0; i < HANS.length; i++) CHAR_MAP.set(HANS[i], HANT[i])
 // Keys whose Simplified Chinese collides with a different Taiwan UI term:
 // "撤销" means Undo (復原) in edit history, but Revoke (撤銷) for permissions.
 const DICT_OVERRIDES = {
+  "Incoming messages": "傳入訊息",
+  "Currently WeCom only. Shared by this Bot's connections; does not approve tool calls.": "目前僅適用於企業微信。此 Bot 的多個連線共用這些設定，不會核准工具呼叫。",
+  "Existing routing stays unchanged until you save these settings.": "儲存這些設定前，現有訊息路由保持不變。",
+  "Previous connection settings conflict. Safe settings are active. Review and apply your choices.": "原有連線設定存在衝突。目前使用安全設定，請檢查並套用你的選擇。",
+  "Previous settings were invalid. Safe settings are active. Review and apply your choices.": "原有設定無效。目前使用安全設定，請檢查並套用你的選擇。",
+  "Enter a whole number from 1 to 1440.": "請輸入 1 至 1440 之間的整數。",
+  "Apply settings": "套用設定",
   Revoke: '撤銷',
   'Automatically allow accounts': '自動允許新帳號',
   'Every second, automatically allow new accounts. Anyone who can contact this bot can access it.': '每秒自動允許所有新帳號。任何能聯絡此機器人的帳號都可存取。',

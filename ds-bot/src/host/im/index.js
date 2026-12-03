@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { replaceFile } from '../files.js'
 import { viewCardText } from '../parts.js'
 import { imPlatform, IM_PLATFORMS } from '../../shared/im-platforms.js'
-import { updateWecomPolicy } from '../../shared/wecom-policy.js'
+import { storedImPolicy } from '../../shared/im-policy.js'
 import { imConversations } from './conversations.js'
 import { isSilentTurnText, REPLY_KIND, SOURCE_KIND } from '../constants.js'
 import { normalizeImOrigin, sameImChat, sameImOrigin } from './origin.js'
@@ -1621,7 +1621,7 @@ export function install(rt) {
       if (msg.chat.kind === 'group' && !msg.mentioned) return
       if (!requested(conn, msg)) return
       await rt.save()
-      await sendText(conn, msg.chat, conn.platform === 'wecom' && conn.wecom?.autoApprove === true
+      await sendText(conn, msg.chat, conn.platform === 'wecom' && storedImPolicy(rt.botOf(conn.botId)?.imPolicy).autoApprove === true
         ? (langKey() === 'zh' ? '正在连接，连接后请重新发送消息。' : langKey() === 'zh-TW' ? '正在連線，連線後請重新傳送訊息。' : text('requestedAutomatic'))
         : text('requested'))
       return
@@ -1663,7 +1663,7 @@ export function install(rt) {
       if (inboundKey === '' || typeof rt.findAdmittedForSend !== 'function') return false
       const priorRequestId = `im:${conn.platform}:${inboundKey}`
       const journal = conn.imAdmissions?.[priorRequestId]
-      if (journal !== undefined && target?.botId !== undefined && conversations.enabled(conn)) {
+      if (journal !== undefined && target?.botId !== undefined && conversations.enabled(conn, target?.botId)) {
         const scope = conversations.scopeOf(conn, msg.chat.key, msg.sender.id, bindingOf(conn, msg.chat.key), target.botId)
         if (journal.scope !== scope) throw Object.assign(new Error('This IM request belongs to a different source'), { code: 'bot/stale' })
         if (journal.phase === 'admitted') { await persistInboundSeen(); return true }
@@ -1728,7 +1728,7 @@ export function install(rt) {
           await sendText(conn, msg.chat, text(msg.chat.kind === 'group' ? 'unboundGroup' : 'unbound'))
           return
         }
-        const scoped = conversations.enabled(conn) && target.botId !== undefined
+        const scoped = conversations.enabled(conn, target?.botId) && target.botId !== undefined
         const scope = scoped ? conversations.scopeOf(conn, msg.chat.key, msg.sender.id, bindingOf(conn, msg.chat.key), target.botId) : undefined
         const held = scope === undefined ? undefined : rt.taskById?.(conn.imConversations?.[scope]?.taskId)
         const stopped = scoped ? (held === undefined ? false : await rt.stopTask(held.bot.id, held.task.id))
@@ -1747,7 +1747,7 @@ export function install(rt) {
           await persistInboundSeen()
           return
         }
-        if (conversations.enabled(conn)) {
+        if (conversations.enabled(conn, target?.botId)) {
           await persistInboundSeen()
           await sendText(conn, msg.chat, text('backgroundGroupOnly'))
           return
@@ -1827,7 +1827,7 @@ export function install(rt) {
         return
       }
       const businessJournal = inboundKey !== '' ? conn.imAdmissions?.[`im:${conn.platform}:${inboundKey}`] : undefined
-      if (conversations.enabled(conn) && target.botId !== undefined && (businessJournal === undefined || businessJournal.phase === 'admitted')
+      if (conversations.enabled(conn, target?.botId) && target.botId !== undefined && (businessJournal === undefined || businessJournal.phase === 'admitted')
         && await checkPriorImAdmission({ allowTargetOnlyFallback: true })) return
       const sessionId = target.botId ?? target.roomId
       let requestId
@@ -1839,6 +1839,12 @@ export function install(rt) {
         requestId = inboundKey !== ''
           ? `im:${conn.platform}:${inboundKey}`
           : `im:${conn.platform}:${randomUUID()}`
+        const origin = { connId: conn.id, chatKey: msg.chat.key, senderId: msg.sender.id, binding: bindingOf(conn, msg.chat.key) }
+        const independent = conversations.enabled(conn, target.botId)
+        const current = () => !stopped && runners.has(conn.id) && connections()[conn.id] === conn && conn.enabled !== false
+          && rt.readOnly() === undefined && paired(conn, msg.sender.id) && bindingOf(conn, msg.chat.key) === origin.binding
+          && resolveTarget(conn, conn.chats?.[msg.chat.key])?.botId === target.botId
+          && conversations.enabled(conn, target.botId) === independent
         const prepareAndSend = async receivingSessionId => {
           const uploadTo = receivingSessionId ?? (target.botId !== undefined
             ? rt.chatOf(target.botId)
@@ -1864,14 +1870,14 @@ export function install(rt) {
             return
           }
 
+          if (!current()) throw Object.assign(new Error('This IM binding is no longer active'), { code: 'bot/stale' })
           // The turn this starts belongs to this chat: its replies go back here and nowhere else.
           if (conn.platform === 'weixin') await rememberWeixinRequest(conn, requestId, msg.chat.key, msg.sender.id)
           else rememberRequest(requestId, conn, msg.chat.key, msg.sender.id)
           return rt.sendUser({ sessionId: receivingSessionId ?? sessionId, content, requestId, mode: promptMode })
         }
-        const origin = { connId: conn.id, chatKey: msg.chat.key, senderId: msg.sender.id, binding: bindingOf(conn, msg.chat.key) }
         let delivered
-        if (conversations.enabled(conn) && target.botId !== undefined && steerCommand !== null) {
+        if (conversations.enabled(conn, target?.botId) && target.botId !== undefined && steerCommand !== null) {
           const scope = conversations.scopeOf(conn, msg.chat.key, msg.sender.id, origin.binding, target.botId)
           const held = rt.taskById?.(conn.imConversations?.[scope]?.taskId)
           if (held === undefined) {
@@ -1881,10 +1887,9 @@ export function install(rt) {
           }
           await rt.reopenImTask(held.task.id)
           delivered = await prepareAndSend(held.task.sessionId)
-        } else delivered = conversations.enabled(conn) && target.botId !== undefined
+        } else delivered = conversations.enabled(conn, target?.botId) && target.botId !== undefined
           ? await conversations.business({ conn, origin, botId: target.botId, requestId, receivedAt,
-            current: () => !stopped && runners.has(conn.id) && connections()[conn.id] === conn && conn.enabled !== false
-              && rt.readOnly() === undefined && paired(conn, msg.sender.id) && bindingOf(conn, msg.chat.key) === origin.binding,
+            current,
             send: prepareAndSend })
           : await prepareAndSend()
         // Persist `conn.seenInbound` ONLY after the exact receiving DSH Session confirms
@@ -1895,7 +1900,7 @@ export function install(rt) {
           && (delivered?.durable === true
             || (deliveredSid !== undefined && await rt.confirmSessionFlushed?.(deliveredSid, requestId) === true))) {
           await persistInboundSeen()
-        } else if (conversations.enabled(conn) && target.botId !== undefined && delivered?.durable !== true) {
+        } else if (conversations.enabled(conn, target?.botId) && target.botId !== undefined && delivered?.durable !== true) {
           releaseInboundSeen()
         }
       } catch (error) {
@@ -2325,7 +2330,6 @@ export function install(rt) {
     account: conn.account ?? null,
     botId: conn.botId ?? null,
     settings: conn.settings ?? {},
-    ...(conn.platform === 'wecom' ? { wecom: updateWecomPolicy('wecom', {}, conn.wecom) } : {}),
     secrets: Object.keys(conn.secrets ?? {}),
     enabled: conn.enabled !== false,
     paired: conn.paired ?? [],
@@ -2360,7 +2364,7 @@ export function install(rt) {
     approving = (async () => {
       if (!owner()) return
       for (const conn of Object.values(connections())) {
-        const eligible = () => owner() && connections()[conn.id] === conn && conn.enabled !== false && conn.platform === 'wecom' && conn.wecom?.autoApprove === true
+        const eligible = () => owner() && connections()[conn.id] === conn && conn.enabled !== false && conn.platform === 'wecom' && storedImPolicy(rt.botOf(conn.botId)?.imPolicy).autoApprove === true
         if (!eligible()) continue
         for (const request of [...(conn.requests ?? [])]) {
           if (!eligible()) break
@@ -2374,12 +2378,12 @@ export function install(rt) {
 
   const endpoints = {
     async 'im-add'(body) {
+      if (Object.hasOwn(body, 'wecom')) throw new Error('Incoming-message policy moved to Bot settings')
       const platform = imPlatform(String(body.platform ?? ''))
       if (platform === undefined || adapters[platform.id] === undefined) throw new Error('This platform is not available yet')
       const bot = rt.botOf(String(body.botId ?? ''))
       if (bot === undefined) throw new Error('Choose a Bot first')
       if (platform.login === 'qr') throw new Error('This platform signs in by scanning a code; not available yet')
-      const wecom = updateWecomPolicy(platform.id, body.wecom)
       const fields = cleanFields(platform, body.fields)
       for (const field of platform.fields) {
         if (!field.options && (fields[field.key] === undefined || String(fields[field.key]).trim() === '')) throw new Error(`${field.label} is required`)
@@ -2389,7 +2393,6 @@ export function install(rt) {
       const conn = {
         id: `im_${randomBytes(4).toString('hex')}`,
         platform: platform.id,
-        ...(wecom === undefined ? {} : { wecom }),
         account,
         botId: bot.id,
         settings: Object.fromEntries(platform.fields.filter(field => !field.secret).map(field => [field.key, fields[field.key]])),
@@ -2407,11 +2410,11 @@ export function install(rt) {
       return viewOf(conn)
     },
     async 'im-update'(body) {
+      if (Object.hasOwn(body, 'wecom')) throw new Error('Incoming-message policy moved to Bot settings')
       const conn = connections()[String(body.id ?? '')]
       if (conn === undefined) throw new Error('No such IM bot')
       const platform = imPlatform(conn.platform)
       if (platform === undefined) throw new Error('No such platform')
-      const wecom = updateWecomPolicy(platform.id, body.wecom, conn.wecom)
       if (body.botId !== undefined) {
         const bot = rt.botOf(String(body.botId))
         if (bot === undefined) throw new Error('Choose a Bot first')
@@ -2424,7 +2427,6 @@ export function install(rt) {
         }
         conn.botId = bot.id
       }
-      if (wecom !== undefined) conn.wecom = wecom
       if (body.enabled !== undefined) conn.enabled = body.enabled === true
       if (body.fields !== undefined) {
         const fields = cleanFields(platform, body.fields, conn.settings)

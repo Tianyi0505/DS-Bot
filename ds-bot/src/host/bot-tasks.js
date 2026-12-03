@@ -10,6 +10,7 @@
 // 2. Safe startup retirement of legacy active `bot.tasks[]` and `task:*` coordination rows
 //    so teams upgrading from v0.3.9–v0.4.3 never stall or lose historical chat segments.
 // 3. Explicit `bot/unsupported` rejections for retired endpoints (`bot-move-to-background`, etc.).
+import { installImTasks } from './im/tasks.js'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { HISTORY_TIMEOUT_MS, SOURCE_KIND } from './constants.js'
@@ -330,6 +331,13 @@ export function install(rt) {
     const addBotCandidates = (bot) => {
       if (bot === undefined) return
       addCandidate(rt.chatOf(bot.id), false)
+      if (isImRequest) {
+        for (const task of bot.tasks ?? []) {
+          if (task.origin !== 'im') continue
+          addCandidate(task.sessionId, false)
+          for (const segment of task.segments ?? []) addCandidate(segment.sessionId, true)
+        }
+      }
       for (const seg of [...(bot.segments ?? [])].reverse().slice(0, 6)) {
         addCandidate(seg?.sessionId, true)
       }
@@ -560,7 +568,7 @@ export function install(rt) {
   // no longer have any UI entry after #2808, so every settled legacy task session
   // migrates its schedules back to the Bot/room chat and archives cleanly.
   const unarchivedSettledHandoffIds = (task) => {
-    if (!task || !TERMINAL_TASK_STATUSES.has(task.status)) return []
+    if (!task || task.origin === 'im' || !TERMINAL_TASK_STATUSES.has(task.status)) return []
     return ownedTaskSessionIds(task).filter(id => !hasLiveSessionOwner(id) && !isInherited(id) && !sessionAlreadyArchived(id))
   }
   const retirementTarget = ({ botId, roomId }) => {
@@ -595,7 +603,7 @@ export function install(rt) {
     const dropped = new Set()
     for (const task of settled.slice(0, excess)) {
       const ids = taskSessionIds(task)
-      if (ids.some(id => keepSessions.has(id) || sessionBusy(id))) continue
+      if (rt.isPinnedImTask?.(task.id) || ids.some(id => keepSessions.has(id) || sessionBusy(id))) continue
       state.retiredTasks = [...retiredTasks(), { botId: bot.id, roomId: task.roomId, sessionIds: ownedTaskSessionIds(task), reportFile: task.reportFile }]
       bot.retiredTaskSessions = [...new Set([...retiredTaskSessionIds(bot), ...ids])]
       dropped.add(task)
@@ -779,6 +787,7 @@ export function install(rt) {
       if (!Array.isArray(bot.tasks) || bot.tasks.length === 0) continue
       botsWithTasks.push(bot)
       for (const task of bot.tasks) {
+        if (task?.origin === 'im') continue
         if (typeof task?.id === 'string' && task.id !== '') legacyTaskIds.add(task.id)
         const owned = ownedTaskSessionIds(task).filter(sid => !liveNonTaskSessions.has(sid) && !isInherited(sid))
         for (const sid of owned) legacyTaskSessionIds.add(sid)
@@ -937,4 +946,5 @@ export function install(rt) {
     retireSettledTasksAfterIdle: () => {},
     onTaskEvent: () => () => {},
   })
+  installImTasks(rt)
 }

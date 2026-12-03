@@ -11,7 +11,7 @@ const execFileP = promisify(execFile)
 // pushed frames, aibot_send_msg answers through pending req_ids. Like the real
 // gateway it only takes the root path and matches Connection / Upgrade in their
 // exact case, so a lowercase handshake gets a 404.
-async function fakeWecom({ rejectStatus, subscribeReply } = {}) {
+async function fakeWecom({ rejectStatus, subscribeReply, sendReply } = {}) {
   const packets = []
   const upgrades = []
   const wss = await fakeWsServer({
@@ -33,7 +33,8 @@ async function fakeWecom({ rejectStatus, subscribeReply } = {}) {
           ws.send(JSON.stringify({ headers: { req_id: packet.headers.req_id }, ...(subscribeReply ?? { errcode: 0, errmsg: 'ok' }) }))
         }
         if (packet.cmd === 'aibot_send_msg') {
-          ws.send(JSON.stringify({ headers: { req_id: packet.headers.req_id }, errcode: 0, errmsg: 'ok', body: { msgid: 'w1' } }))
+          const reply = typeof sendReply === 'function' ? sendReply(packet) : sendReply
+          if (reply !== null) ws.send(JSON.stringify({ headers: { req_id: packet.headers.req_id }, ...(reply ?? { errcode: 0, errmsg: 'ok', body: { msgid: 'w1' } }) }))
         }
       })
     },
@@ -140,20 +141,122 @@ test('a single chat is direct, a template-card event reports the action', async 
   assert.equal(actions[0].data, 'q:q1:0')
 })
 
-test('a send replies through the callback req_id, and after that window aibot_send_msg', async (t) => {
-  const fake = await fakeWecom()
-  const messages = []
-  const handle = wecom.connect(FIELDS, env(fake), { onMessage: async msg => { messages.push(msg) }, onAction: () => {}, onStatus: () => {} })
+for (const [kind, key, chattype] of [['direct', 'u1', 'single'], ['group', 'group-1', 'group']]) {
+  test(`${kind} short and ten-minute replies use acknowledged active sends with chatid`, async (t) => {
+    const fake = await fakeWecom()
+    const messages = []
+    const statuses = []
+    const handle = wecom.connect(FIELDS, env(fake), { onMessage: async msg => { messages.push(msg) }, onAction: () => {}, onStatus: status => statuses.push(status) })
+    t.after(() => { handle.stop(); fake.close() })
+    assert.ok(await until(() => statuses.some(status => status.state === 'ready')))
+    fake.push(fake.sockets[0], { cmd: 'aibot_msg_callback', headers: { req_id: 'req-9' }, body: { msgid: 'm1', msgtype: 'text', chattype, chatid: key, from: { userid: 'u1' }, text: { content: 'hi' } } })
+    assert.ok(await until(() => messages.length === 1))
+    t.mock.timers.enable({ apis: ['Date'], now: 1_800_000_000_000 })
+    assert.deepEqual(await handle.send({ key, kind }, { text: 'short answer' }), { messageId: 'w1' })
+    t.mock.timers.tick(10 * 60_000)
+    assert.deepEqual(await handle.send({ key, kind }, { text: 'long task completed' }), { messageId: 'w1' })
+    const sent = fake.packets.filter(packet => packet.cmd === 'aibot_send_msg')
+    assert.equal(sent.length, 2)
+    assert.deepEqual(sent.map(packet => packet.body), [
+      { msgtype: 'markdown', markdown: { content: 'short answer' }, chatid: key },
+      { msgtype: 'markdown', markdown: { content: 'long task completed' }, chatid: key },
+    ])
+    assert.equal(new Set(sent.map(packet => packet.headers.req_id)).size, 2)
+    assert.ok(sent.every(packet => packet.headers.req_id !== 'req-9'))
+    assert.equal(fake.packets.some(packet => packet.cmd === 'aibot_respond_msg'), false)
+  })
+}
+
+test('active send ACKs correlate by request id, including out-of-order and unrelated ACKs', async (t) => {
+  const fake = await fakeWecom({ sendReply: null })
+  const statuses = []
+  const handle = wecom.connect(FIELDS, env(fake), { onMessage: () => {}, onAction: () => {}, onStatus: status => statuses.push(status) })
   t.after(() => { handle.stop(); fake.close() })
-  const ws = await until(() => fake.sockets[0])
-  fake.push(ws, { cmd: 'aibot_msg_callback', headers: { req_id: 'req-9' }, body: { msgid: 'm1', msgtype: 'text', chattype: 'single', from: { userid: 'u1' }, text: { content: 'hi' } } })
-  await until(() => messages.length === 1)
-  await handle.send({ key: 'u1', kind: 'direct' }, { text: 'answer' })
-  await until(() => fake.packets.some(packet => packet.cmd === 'aibot_respond_msg'))
-  const respond = fake.packets.find(packet => packet.cmd === 'aibot_respond_msg')
-  assert.ok(respond, 'responded through the callback')
-  assert.equal(respond.headers.req_id, 'req-9')
-  assert.equal(respond.body.msgtype, 'markdown')
+  assert.ok(await until(() => statuses.some(status => status.state === 'ready')))
+  let firstSettled = false
+  const first = handle.send({ key: 'u1', kind: 'direct' }, { text: 'first' }).then(value => { firstSettled = true; return value })
+  const second = handle.send({ key: 'group-1', kind: 'group' }, { text: 'second' })
+  assert.ok(await until(() => fake.packets.filter(packet => packet.cmd === 'aibot_send_msg').length === 2))
+  const sent = fake.packets.filter(packet => packet.cmd === 'aibot_send_msg')
+  fake.push(fake.sockets[0], { headers: { req_id: 'unrelated' }, errcode: 0, body: { msgid: 'wrong' } })
+  fake.push(fake.sockets[0], { headers: sent[1].headers, errcode: 0, body: { msgid: 'second-id' } })
+  assert.deepEqual(await second, { messageId: 'second-id' })
+  assert.equal(firstSettled, false)
+  fake.push(fake.sockets[0], { headers: sent[0].headers, errcode: 0, body: { msgid: 'first-id' } })
+  assert.deepEqual(await first, { messageId: 'first-id' })
+})
+
+test('markdown chunks and the final template card each wait for an active send ACK', async (t) => {
+  let acknowledgments = 0
+  const fake = await fakeWecom({ sendReply: () => ({ errcode: 0, body: { msgid: `w${++acknowledgments}` } }) })
+  const statuses = []
+  const handle = wecom.connect(FIELDS, env(fake), { onMessage: () => {}, onAction: () => {}, onStatus: status => statuses.push(status) })
+  t.after(() => { handle.stop(); fake.close() })
+  assert.ok(await until(() => statuses.some(status => status.state === 'ready')))
+  assert.deepEqual(await handle.send({ key: 'u1', kind: 'direct' }, { text: 'x'.repeat(4100), buttons: [{ data: 'q:1:0', label: 'Approve' }] }), { messageId: 'w2' })
+  const sent = fake.packets.filter(packet => packet.cmd === 'aibot_send_msg')
+  assert.equal(sent.length, 2)
+  assert.equal(sent[0].body.markdown.content, 'x'.repeat(4000))
+  assert.equal(sent[1].body.msgtype, 'template_card')
+  assert.equal(sent[1].body.template_card.main_title.title, 'x'.repeat(100))
+  assert.deepEqual(sent[1].body.template_card.button_selection.option_list, [{ id: 'q:1:0', text: 'Approve' }])
+  assert.ok(sent.every(packet => packet.body.chatid === 'u1' && packet.body.userid === undefined))
+})
+
+test('a refused active send rejects with the gateway reason instead of claiming delivery', async (t) => {
+  const fake = await fakeWecom({ sendReply: { errcode: 45009, errmsg: 'rate limited' } })
+  const statuses = []
+  const handle = wecom.connect(FIELDS, env(fake), { onMessage: () => {}, onAction: () => {}, onStatus: status => statuses.push(status) })
+  t.after(() => { handle.stop(); fake.close() })
+  assert.ok(await until(() => statuses.some(status => status.state === 'ready')))
+  await assert.rejects(handle.send({ key: 'u1', kind: 'direct' }, { text: 'answer' }), /rate limited/)
+  assert.ok(statuses.some(status => status.state === 'error' && status.error === 'rate limited'))
+})
+
+test('a missing active send ACK times out under a fake clock', async (t) => {
+  const fake = await fakeWecom({ sendReply: () => { t.mock.timers.tick(15_000); return null } })
+  const statuses = []
+  const handle = wecom.connect(FIELDS, env(fake), { onMessage: () => {}, onAction: () => {}, onStatus: status => statuses.push(status) })
+  t.after(() => { handle.stop(); fake.close() })
+  assert.ok(await until(() => statuses.some(status => status.state === 'ready')))
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  await assert.rejects(handle.send({ key: 'u1', kind: 'direct' }, { text: 'answer' }), /did not answer the send/)
+  assert.equal(fake.packets.filter(packet => packet.cmd === 'aibot_send_msg').length, 1)
+})
+
+test('disconnect rejects pending sends immediately and never queues a stale frame on reconnect', async (t) => {
+  const fake = await fakeWecom({ sendReply: null })
+  const statuses = []
+  const handle = wecom.connect(FIELDS, env(fake), { onMessage: () => {}, onAction: () => {}, onStatus: status => statuses.push(status) })
+  t.after(() => { handle.stop(); fake.close() })
+  assert.ok(await until(() => statuses.some(status => status.state === 'ready')))
+  const refused = assert.rejects(handle.send({ key: 'u1', kind: 'direct' }, { text: 'answer' }), /socket closed/)
+  assert.ok(await until(() => fake.packets.some(packet => packet.cmd === 'aibot_send_msg')))
+  fake.sockets[0].close()
+  await refused
+  await assert.rejects(handle.send({ key: 'u1', kind: 'direct' }, { text: 'not connected' }), /not connected/)
+  assert.ok(await until(() => statuses.filter(status => status.state === 'ready').length === 2))
+  assert.equal(fake.packets.filter(packet => packet.cmd === 'aibot_send_msg').length, 1)
+  const retry = handle.send({ key: 'u1', kind: 'direct' }, { text: 'fresh send' })
+  assert.ok(await until(() => fake.packets.filter(packet => packet.cmd === 'aibot_send_msg').length === 2))
+  const sent = fake.packets.filter(packet => packet.cmd === 'aibot_send_msg')
+  assert.notEqual(sent[0].headers.req_id, sent[1].headers.req_id)
+  fake.push(fake.sockets[1], { headers: sent[1].headers, errcode: 0, body: { msgid: 'after-reconnect' } })
+  assert.deepEqual(await retry, { messageId: 'after-reconnect' })
+})
+
+test('stopping the adapter rejects pending and subsequent sends', async (t) => {
+  const fake = await fakeWecom({ sendReply: null })
+  const statuses = []
+  const handle = wecom.connect(FIELDS, env(fake), { onMessage: () => {}, onAction: () => {}, onStatus: status => statuses.push(status) })
+  t.after(() => { handle.stop(); fake.close() })
+  await assert.rejects(handle.send({ key: 'u1', kind: 'direct' }, { text: 'before connection' }), /not connected/)
+  assert.ok(await until(() => statuses.some(status => status.state === 'ready')))
+  const refused = assert.rejects(handle.send({ key: 'u1', kind: 'direct' }, { text: 'answer' }), /stopped/)
+  assert.ok(await until(() => fake.packets.some(packet => packet.cmd === 'aibot_send_msg')))
+  handle.stop()
+  await refused
+  await assert.rejects(handle.send({ key: 'u1', kind: 'direct' }, { text: 'after stop' }), /not connected/)
 })
 
 test('a dropped socket reconnects and subscribes again', async (t) => {

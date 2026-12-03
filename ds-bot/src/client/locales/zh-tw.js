@@ -93,6 +93,22 @@ const DICT_OVERRIDES = {
   "Quota exhausted": "額度已用盡",
   "{percent} remaining": "剩餘 {percent}",
   "Resets: {time}": "重設時間：{time}",
+  "Incoming messages": "傳入訊息",
+  "Currently WeCom only. Shared by this Bot's connections; does not approve tool calls.": "目前僅適用於企業微信。此 Bot 的多個連線共用這些設定，不會核准工具呼叫。",
+  "Existing routing stays unchanged until you save these settings.": "儲存這些設定前，現有訊息路由保持不變。",
+  "Previous connection settings conflict. Safe settings are active. Review and apply your choices.": "原有連線設定存在衝突。目前使用安全設定，請檢查並套用你的選擇。",
+  "Previous settings were invalid. Safe settings are active. Review and apply your choices.": "原有設定無效。目前使用安全設定，請檢查並套用你的選擇。",
+  "Enter a whole number from 1 to 1440.": "請輸入 1 至 1440 之間的整數。",
+  "Apply settings": "套用設定",
+  'Automatically allow accounts': '自動允許新帳號',
+  'Every second, automatically allow new accounts. Anyone who can contact this bot can access it.': '每秒自動允許所有新帳號。任何能聯絡此機器人的帳號都可存取。',
+  'Session mode': '工作階段模式',
+  'For regular messages only. Card replies stay with their original task.': '僅適用於一般業務訊息。卡片回覆仍回到原任務。',
+  'Reuse session': '沿用工作階段',
+  'Always new': '每次新增',
+  'After inactivity': '閒置後新增',
+  'Inactivity (minutes)': '閒置時間（分鐘）',
+  'Start a new session only after more than this many minutes without a regular message.': '沒有一般業務訊息的時間嚴格超過此分鐘數才新增工作階段，等於或小於則沿用。',
 }
 
 export function toTraditional(text) {

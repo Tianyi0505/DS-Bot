@@ -12,6 +12,7 @@ import { currentColor, headOf, normalize, unquote } from './text.js'
 import { isActiveTask } from './threads.js'
 import { AMBIGUOUS_OLD_ROUTES, legacyRoute } from './local-agents/engines.js'
 import { cleanSemver } from '../shared/semver.js'
+import { migrateImPolicies } from '../shared/im-policy.js'
 
 // A table read that sees only the keys the table holds itself. Ids that come from
 // outside (a request body, a tool argument, a name a model gives) go through this, so
@@ -798,6 +799,17 @@ export function install(rt) {
     for (const [key, report] of Object.entries(state.roomReports)) {
       if (!report || typeof report !== 'object' || report.id !== key || typeof report.roomId !== 'string' || typeof report.botId !== 'string') delete state.roomReports[key]
     }
+    const imPolicies = migrateImPolicies(state.bots, state.im?.connections ?? {})
+    for (const [id, policy] of Object.entries(imPolicies.policies)) {
+      if (JSON.stringify(state.bots[id].imPolicy) !== JSON.stringify(policy)) {
+        state.bots[id].imPolicy = policy
+        migrated = true
+      }
+    }
+    for (const id of imPolicies.legacyConnections) {
+      delete state.im.connections[id].wecom
+      migrated = true
+    }
     // IM return origins for dispatched Bot/group replies (handoffs.js / im/index.js).
     if (state.imReplyOrigins === null || typeof state.imReplyOrigins !== 'object' || Array.isArray(state.imReplyOrigins)) state.imReplyOrigins = {}
     for (const [key, origin] of Object.entries(state.imReplyOrigins)) {
@@ -1408,7 +1420,7 @@ export function install(rt) {
         const taskSid = sessionIdOf(task?.sessionId)
         const roomMeta = typeof task?.roomId === 'string' && task.roomId !== '' ? { roomId: task.roomId } : {}
         if (taskSid !== undefined) {
-          if (isActiveTask(task)) {
+          if (isActiveTask(task) || task.origin === 'im') {
             chatOwners.set(taskSid, botId)
             const preservePrefix = sessionIdOf(task?.forkedPrefixSessionId) === taskSid
               || (task?.forkedPrefixSessionId === undefined

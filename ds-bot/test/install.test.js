@@ -165,6 +165,7 @@ test('apply registers listeners and effects in a fixed order', (t) => {
     'on agent/inbox/inserted',
     'on agent/inbox/discarded',
     'on session/event',
+    'on session/event', // Dedicated IM conversation lifecycle.
     // changes.js: the announced workspace/changes turn, remembered for the group row.
     'on session/event',
     'on llm/stream',
@@ -240,6 +241,7 @@ test('apply registers listeners and effects in a fixed order', (t) => {
     'effect ds-bot: session follows',
     'effect ds-bot: background jobs',
     'effect ds-bot: engine-settings passive session cache',
+    'on agent/inbox/inserted',
     'on session/event',
     'effect ds-bot: im',
     'on agent/inbox/inserted',

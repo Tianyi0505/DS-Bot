@@ -28,6 +28,8 @@ const PASSIVE_REPLY_TTL_MS = 5 * 60_000
 const PASSIVE_REPLY_MARGIN_MS = 30_000
 const SUBSCRIBE_TIMEOUT_MS = 15_000
 const SEND_TIMEOUT_MS = 15_000
+const UPLOAD_CHUNK_BYTES = 512 * 1024
+const UPLOAD_MAX_BYTES = UPLOAD_CHUNK_BYTES * 100
 // Known permanent WeCom credential/config errcodes (invalid secret/corpid/token/agentid/bot or disabled API).
 // Transient errors (-1, 45009/45011 rate limits, session conflicts, unknown codes) retry with backoff.
 const FATAL_SUBSCRIBE_ERRCODES = new Set([40001, 40013, 40014, 40056, 41002, 41004, 48002, 60111])
@@ -51,6 +53,7 @@ const socketError = (error) => {
 
 export default {
   id: 'wecom',
+  imageMaxBytes: UPLOAD_MAX_BYTES,
 
   // The subscription itself is the credential check: a bad bot id or secret
   // fails the aibot_subscribe response.
@@ -459,19 +462,19 @@ export default {
     handlers.onStatus({ state: 'connecting' })
     void open()
 
+    // Direct chats use the user's id as chatid; the gateway does not take userid.
+    const sendActive = async (chatKey, body, previousMessageId) => {
+      const result = await request('aibot_send_msg', { ...body, chatid: chatKey })
+      return String(result?.msgid ?? previousMessageId ?? '')
+    }
+
     const sendChunk = async (chatKey, body, previousMessageId) => {
       for (;;) {
         if (stopped || stopping.signal.aborted) {
           throw new Error('WeCom connection stopped before the send was acknowledged')
         }
         const reqId = passiveReqId(chatKey)
-        if (reqId === undefined) {
-          // aibot_send_msg takes the conversation id in `chatid` for group and
-          // direct chats alike: a direct chat is addressed by the user's id
-          // there, and the gateway refuses a frame that carries userid instead.
-          const result = await request('aibot_send_msg', { ...body, chatid: chatKey })
-          return String(result?.msgid ?? previousMessageId ?? '')
-        }
+        if (reqId === undefined) return await sendActive(chatKey, body, previousMessageId)
         // Serialize passive sends per req_id so at most one aibot_respond_msg
         // awaits a receipt on a given callback req_id at a time. If an earlier
         // send on that req_id times out or disconnects before ack, the req_id
@@ -491,7 +494,78 @@ export default {
       }
     }
 
+    // The core retries the same image object. Resume acknowledged chunks only
+    // on the socket that started the upload; a new socket starts a fresh one.
+    const uploads = new WeakMap()
+    const sendImage = async (chat, image) => {
+      if (stopped || stopping.signal.aborted) throw stoppedError()
+      const bytes = Buffer.isBuffer(image?.data) ? image.data : Buffer.from(image?.data ?? [])
+      if (bytes.length === 0) throw Object.assign(new Error('Empty image'), { permanent: true })
+      if (bytes.length > UPLOAD_MAX_BYTES) throw Object.assign(new Error('Image too large for WeCom'), { permanent: true })
+      if (socket?.readyState !== 1 || !subscribed) throw new Error('WeCom socket is not connected')
+      const target = socket
+      const ensureCurrent = () => {
+        if (stopped) throw new Error('WeCom connection stopped before the send was acknowledged')
+        if (socket !== target || !subscribed) throw new Error('WeCom socket closed before send was acknowledged')
+      }
+      const uploadRequest = (cmd, body) => {
+        ensureCurrent()
+        return request(cmd, body)
+      }
+      let upload = uploads.get(image)
+      if (upload?.socket !== target) {
+        upload = { socket: target, nextChunk: 0 }
+        uploads.set(image, upload)
+      }
+      try {
+        if (upload.id === undefined) {
+          const started = await uploadRequest('aibot_upload_media_init', {
+            type: 'image', filename: image.name || 'image.png', total_size: bytes.length,
+            total_chunks: Math.ceil(bytes.length / UPLOAD_CHUNK_BYTES),
+          })
+          if (typeof started?.upload_id !== 'string' || started.upload_id.trim() === '') {
+            throw new Error('WeCom image upload did not return an upload_id')
+          }
+          upload.id = started.upload_id
+        }
+        if (upload.mediaId === undefined) {
+          for (let offset = upload.nextChunk * UPLOAD_CHUNK_BYTES; offset < bytes.length; offset += UPLOAD_CHUNK_BYTES) {
+            await uploadRequest('aibot_upload_media_chunk', {
+              upload_id: upload.id, chunk_index: upload.nextChunk,
+              base64_data: bytes.subarray(offset, offset + UPLOAD_CHUNK_BYTES).toString('base64'),
+            })
+            upload.nextChunk += 1
+          }
+          const finished = await uploadRequest('aibot_upload_media_finish', { upload_id: upload.id })
+          if (typeof finished?.media_id !== 'string' || finished.media_id.trim() === '') {
+            uploads.delete(image)
+            throw new Error('WeCom image upload did not return a media_id')
+          }
+          upload.mediaId = finished.media_id
+        }
+      } catch (error) {
+        // An uncertain upload may be restarted: none of its frames publishes to
+        // the chat, and we cannot assume an unacknowledged chunk is reusable.
+        if (error?.unknown === true) {
+          uploads.delete(image)
+          throw new Error('WeCom did not answer the image upload')
+        }
+        if (error?.permanent === true || socket !== target) uploads.delete(image)
+        throw error
+      }
+      ensureCurrent()
+      try {
+        const messageId = await sendActive(chat.key, { msgtype: 'image', image: { media_id: upload.mediaId } })
+        uploads.delete(image)
+        return { messageId }
+      } catch (error) {
+        if (error?.permanent === true || error?.unknown === true || socket !== target) uploads.delete(image)
+        throw error
+      }
+    }
+
     return {
+      sendImage,
       send: async (chat, message) => {
         if (stopped || stopping.signal.aborted) throw stoppedError()
         const { text, buttons } = message

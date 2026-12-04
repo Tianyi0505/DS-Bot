@@ -650,6 +650,20 @@ test('capResultText clamps tiny budgets, withoutDescriptions cleans prefixItems/
   assert.match(content(denied), /not a function/)
 })
 
+const realPtcReadOutput = /^(?:landlock-run: partial enforcement \(older Landlock ABI\)\n\n)?CONTENT:OPEN\.TXT(?:\s+File sandbox enforcement is partial on this host\.)?$/
+
+test('real PTC read output allows only the native partial-enforcement diagnostic', () => {
+  assert.match('CONTENT:OPEN.TXT', realPtcReadOutput)
+  assert.match('CONTENT:OPEN.TXT\nFile sandbox enforcement is partial on this host.', realPtcReadOutput)
+  assert.match('landlock-run: partial enforcement (older Landlock ABI)\n\nCONTENT:OPEN.TXT\nFile sandbox enforcement is partial on this host.', realPtcReadOutput)
+  for (const invalid of [
+    'unexpected stderr\n\nCONTENT:OPEN.TXT',
+    'landlock-run: enforcement failed\n\nCONTENT:OPEN.TXT',
+    'landlock-run: partial enforcement (older Landlock ABI)\n\ncontent:open.txt',
+    'CONTENT:OPEN.TXT\nsecret data',
+  ]) assert.doesNotMatch(invalid, realPtcReadOutput)
+})
+
 test('real @deepseek-ai/dsh-ptc-runtime-node executes programs and honors privacy.js isolation', async t => {
   const rootDir = realpathSync.native(mkdtempSync(join(tmpdir(), 'ds-bot-real-ptc-')))
   const dshHome = join(rootDir, 'dsh')
@@ -725,7 +739,7 @@ test('real @deepseek-ai/dsh-ptc-runtime-node executes programs and honors privac
     signal: new AbortController().signal,
   })
   assert.equal(ok.results[0].result.isError, false, content(ok))
-  assert.match(content(ok), /^CONTENT:OPEN\.TXT(?:\s+File sandbox enforcement is partial on this host\.)?$/)
+  assert.match(content(ok), realPtcReadOutput)
 
   // 2. Direct node:fs read of a private Bot's file inside run_code is blocked by privacy.js before execution.
   const blockedDirect = await executor.execute({

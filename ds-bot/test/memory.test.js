@@ -2277,6 +2277,10 @@ test('recall reads a topic again only once its file has changed', async (t) => {
   const release = join(memory, 'bots', 'b2', 'release.md')
   const before = realRead(release, 'utf8')
   writeFileSync(release, before.replace('先跑真机', '先跑模拟'))
+  // Some filesystems coalesce rapid writes into the same timestamp tick, even
+  // with bigint stats. Model a later external edit without a timing-dependent wait.
+  const releaseStat = fs.statSync(release)
+  fs.utimesSync(release, releaseStat.atime, new Date(releaseStat.mtimeMs + 2000))
   assert.equal(realRead(release, 'utf8').length, before.length)
   const edited = textOf(await recallOf(ctx, 'b2', asked))
   assert.match(edited, /发版前先跑模拟检查/)
@@ -2324,6 +2328,12 @@ test('bot_recall search reads a file again only once it has changed, and still f
   writeFileSync(release, before.replace('signed', 'tagged'))
   assert.equal(realRead(release, 'utf8').length, before.length)
   writeFileSync(main, realRead(main, 'utf8').replace('real phone', 'test phone'))
+  // Same-size edits need a distinct filesystem revision; rapid fixture writes
+  // can otherwise share both mtime and ctime on coarse-clock filesystems.
+  for (const path of [release, main]) {
+    const info = fs.statSync(path)
+    fs.utimesSync(path, info.atime, new Date(info.mtimeMs + 2000))
+  }
   const edited = await search()
   assert.match(edited, /Release check needs the tagged build/)
   assert.match(edited, /Release check runs on a test phone/)
@@ -2335,6 +2345,40 @@ test('bot_recall search reads a file again only once it has changed, and still f
   assert.doesNotMatch(await search(), /\[\[release\]\]/)
   mkdirSync(join(memory, 'bots', 'b2', 'broken.md'))
   assert.match(await search(), /^Memory file .*broken\.md could not be read \(EISDIR\)\. DS Bot leaves it as it is/)
+})
+
+test('recall invalidates a same-size cached file when only ctime changes', async (t) => {
+  const { tool, home, stop } = start()
+  t.after(() => stop())
+  await tool('bot_remember', { text: 'Release check runs on a real phone' }, 'b2')
+  const main = join(home, 'memory', 'bots', 'b2', 'MEMORY.md')
+  const original = readFileSync(main, 'utf8')
+  const info = fs.statSync(main, { bigint: true })
+  let ctimeNs = info.ctimeNs
+  const stat = fsp.stat
+  t.mock.method(fsp, 'stat', async (path, options) => {
+    const actual = await stat(path, options)
+    if (path !== main || !options?.bigint) return actual
+    // Keep mtime and size fixed, while controlling ctime independently of the
+    // real filesystem's timestamp resolution (including same-tick writes).
+    return Object.create(actual, {
+      mtimeNs: { value: info.mtimeNs },
+      ctimeNs: { value: ctimeNs },
+    })
+  })
+  syncBuiltinESMExports()
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports() })
+  const search = () => tool('bot_recall', { query: 'release check' }, 'b2')
+  const first = await search()
+  assert.match(first, /Release check runs on a real phone/)
+  assert.equal(await search(), first)
+  writeFileSync(main, original.replace('real phone', 'test phone'))
+  assert.equal(fs.statSync(main, { bigint: true }).size, info.size)
+  ctimeNs += 1n
+  const edited = await search()
+  assert.match(edited, /Release check runs on a test phone/)
+  assert.doesNotMatch(edited, /real phone/)
+  assert.equal(await search(), edited)
 })
 
 test('memory ranking matches the original scores and stable ordering', () => {

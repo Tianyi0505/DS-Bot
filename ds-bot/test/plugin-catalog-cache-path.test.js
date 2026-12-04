@@ -157,10 +157,14 @@ test('#2406: npx is probed against the augmented PATH, not just the sparse launc
     chmodSync(join(homebrewBin, 'npx'), 0o755)
     writeFileSync(join(homebrewBin, 'npx.cmd'), '@echo off\r\n')
 
-    const sparsePath = ['/usr/bin', '/bin'].join(delimiter)
+    // A real system bin directory may already contain npx/pnpm. Keep both the
+    // parent PATH and configured fallbacks isolated from the machine running this test.
+    const sparsePath = join(dir, 'sparse-bin')
+    mkdirSync(sparsePath)
+    const runnerOptions = { env: { PATH: sparsePath }, pnpmPath: null, packageManager: null }
     const resolved = resolveMcpPresetCommand(
       { transport: 'stdio', packageSpec: 'chrome-devtools-mcp@latest', args: [] },
-      { env: { PATH: sparsePath }, extraPathDirs: [homebrewBin] },
+      { ...runnerOptions, extraPathDirs: [homebrewBin] },
     )
     assert.equal(resolved.command, process.platform === 'win32' ? 'npx.cmd' : 'npx',
       'npx living in the augmented dirs resolves even when the sparse parent PATH misses it')
@@ -169,7 +173,7 @@ test('#2406: npx is probed against the augmented PATH, not just the sparse launc
     // the resolution above came from the extra dirs rather than ambient machine state.
     assert.throws(() => resolveMcpPresetCommand(
       { transport: 'stdio', packageSpec: 'chrome-devtools-mcp@latest', args: [] },
-      { env: { PATH: sparsePath }, extraPathDirs: [] },
+      { ...runnerOptions, extraPathDirs: [] },
     ), /Neither npx nor pnpm/)
   } finally {
     rmSync(dir, { recursive: true, force: true })

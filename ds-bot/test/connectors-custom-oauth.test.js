@@ -9,7 +9,6 @@ import { test } from 'node:test'
 
 const { createRuntime } = await import('../index.js')
 const { fakeContext } = await import('./fake-ctx.js')
-const oauth = await import('../src/host/connectors/oauth.js')
 
 const TEAM = {
   version: 1, mainBotIds: ['m1'], revision: 1,
@@ -27,13 +26,15 @@ const AS = {
   authorization_endpoint: 'https://as.test/auth',
   token_endpoint: 'https://as.test/token',
   registration_endpoint: 'https://as.test/register',
-  client_id_metadata_document_supported: true,
+  // This custom-row test exercises DCR on either loopback port. CIMD's fixed-port
+  // contract is covered by connectors-engine.test.js, without a global-port race.
+  client_id_metadata_document_supported: false,
   response_types_supported: ['code'],
   grant_types_supported: ['authorization_code', 'refresh_token'],
   code_challenge_methods_supported: ['S256'],
 }
 
-test('an added server signs in with OAuth, and the ones added before do not change', async (t) => {
+test('an added server signs in with OAuth and DCR on any callback port, and the ones added before do not change', async (t) => {
   const home = teamHome({ connectors: { legacy: { custom: { name: 'Legacy', url: 'https://legacy.test/mcp', headers: { 'X-Team': 'one' } } } } })
   const ctx = fakeContext()
   const rt = createRuntime(ctx, { home, github: false })
@@ -56,11 +57,17 @@ test('an added server signs in with OAuth, and the ones added before do not chan
   assert.equal(view.connectors.find(row => row.id === id).auth.kind, 'oauth')
   assert.equal(rt.state.connectors[id].custom.oauth, true)
   const seen = []
+  const registrations = []
   const real = globalThis.fetch
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url, init) => {
     url = String(url?.url ?? url)
     seen.push(url)
     if (url.includes('oauth-authorization-server')) return json(AS)
+    if (url === AS.registration_endpoint) {
+      const registration = JSON.parse(init.body)
+      registrations.push(registration)
+      return json({ client_id: 'custom-dcr-client', redirect_uris: registration.redirect_uris })
+    }
     return new Response('', { status: 401 })
   }
   t.after(() => { globalThis.fetch = real })
@@ -70,7 +77,14 @@ test('an added server signs in with OAuth, and the ones added before do not chan
   assert.ok(seen.includes('https://mcp.box.simular.ai/mcp'), 'discovery probes the address the user typed')
   const pending = rt.connectorsInternals.pendings.get(id)
   assert.equal(pending.kind, 'browser')
-  assert.equal(new URL(pending.row.url).searchParams.get('client_id'), oauth.CIMD_CLIENT_ID)
+  const authorization = new URL(pending.row.url)
+  assert.equal(authorization.searchParams.get('client_id'), 'custom-dcr-client')
+  assert.equal(registrations.length, 1, 'the custom OAuth row dynamically registers a client')
+  assert.deepEqual(registrations[0].redirect_uris, [pending.redirectUri])
+  assert.equal(authorization.searchParams.get('redirect_uri'), pending.redirectUri)
+  assert.equal(rt.state.connectors[id].client.via, 'dcr')
+  assert.equal(rt.state.connectors[id].client.clientId, 'custom-dcr-client')
+  assert.deepEqual(rt.state.connectors[id].client.redirectUris, [pending.redirectUri])
   // The saved metadata is what a later refresh rediscovers the authorization server from.
   assert.equal(rt.state.connectors[id].oauth.resource, 'https://mcp.box.simular.ai/mcp')
   assert.equal((await rowOf(id)).readOnly, undefined, 'no read-only switch before the first token')

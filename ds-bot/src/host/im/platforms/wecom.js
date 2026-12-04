@@ -499,29 +499,14 @@ export default {
       }
     }
 
-    const sendUploadedImage = async (chatKey, body, replyRef, ensureCurrent) => {
+    const requireImageReply = (chatKey, replyRef) => {
       const held = replyRefs.get(replyRef)
-      if (held?.chatKey === chatKey) {
-        const sent = await serializePassive(held.reqId, async () => {
-          ensureCurrent()
-          const now = Date.now()
-          if (held.generation !== generation || passiveDisabled || retiredReqIds.has(held.reqId)
-            || socket?.readyState !== 1 || now < held.at || held.expiresAt <= now) return undefined
-          try {
-            const result = await request('aibot_respond_msg', body, held.reqId, { retireOnAmbiguous: true })
-            return String(result?.msgid ?? '')
-          } catch (error) {
-            // Once passive publication is attempted, even a known refusal must
-            // not turn into a later active send, including on runner replacement.
-            throw Object.assign(new Error(error.message, { cause: error }), {
-              noReplay: true, permanent: error.permanent, unknown: error.unknown,
-            })
-          }
-        })
-        if (sent !== undefined) return sent
+      const now = Date.now()
+      if (held === undefined || held.chatKey !== chatKey || held.generation !== generation
+        || passiveDisabled || retiredReqIds.has(held.reqId) || now < held.at || held.expiresAt <= now) {
+        throw Object.assign(new Error('WeCom image reply callback is unavailable'), { noReplay: true })
       }
-      ensureCurrent()
-      return await sendActive(chatKey, body)
+      return held.reqId
     }
 
     // The core retries the same image object. Resume acknowledged chunks only
@@ -529,6 +514,7 @@ export default {
     const uploads = new WeakMap()
     const sendImage = async (chat, image, replyRef) => {
       if (stopped || stopping.signal.aborted) throw stoppedError()
+      const reqId = requireImageReply(chat.key, replyRef)
       const bytes = Buffer.isBuffer(image?.data) ? image.data : Buffer.from(image?.data ?? [])
       if (bytes.length === 0) throw Object.assign(new Error('Empty image'), { permanent: true })
       if (bytes.length > UPLOAD_MAX_BYTES) throw Object.assign(new Error('Image too large for WeCom'), { permanent: true })
@@ -584,12 +570,20 @@ export default {
         throw error
       }
       try {
-        const messageId = await sendUploadedImage(chat.key, { msgtype: 'image', image: { media_id: upload.mediaId } }, replyRef, ensureCurrent)
+        const result = await serializePassive(reqId, async () => {
+          requireImageReply(chat.key, replyRef)
+          ensureCurrent()
+          try {
+            return await request('aibot_respond_msg', { msgtype: 'image', image: { media_id: upload.mediaId } }, reqId, { retireOnAmbiguous: true })
+          } catch (error) {
+            throw Object.assign(new Error(error.message, { cause: error }), {
+              noReplay: true, permanent: error.permanent, unknown: error.unknown,
+            })
+          }
+        })
+        return { messageId: String(result?.msgid ?? '') }
+      } finally {
         uploads.delete(image)
-        return { messageId }
-      } catch (error) {
-        if (error?.permanent === true || error?.unknown === true || error?.noReplay === true || socket !== target) uploads.delete(image)
-        throw error
       }
     }
 

@@ -122,6 +122,7 @@ export default {
     // timeout/ambiguous failure poisoned that req_id, and never across a socket
     // session — a reconnect clears them all.
     const lastReqId = new Map()
+    const replyRefs = new WeakMap()
     const retiredReqIds = new Set()
     let passiveDisabled = false
     const serializePassive = createChatQueue()
@@ -152,8 +153,10 @@ export default {
       if (passiveDisabled || typeof reqId !== 'string' || reqId.trim() === '' || retiredReqIds.has(reqId)) return
       lastReqId.delete(key)
       const at = Date.now()
-      lastReqId.set(key, { reqId, at, expiresAt: at + PASSIVE_REPLY_TTL_MS - PASSIVE_REPLY_MARGIN_MS })
+      const held = { reqId, at, expiresAt: at + PASSIVE_REPLY_TTL_MS - PASSIVE_REPLY_MARGIN_MS }
+      lastReqId.set(key, held)
       while (lastReqId.size > LAST_REQ_ID_MAX) lastReqId.delete(lastReqId.keys().next().value)
+      return held
     }
     const passiveReqId = (key) => {
       if (passiveDisabled) return undefined
@@ -266,7 +269,10 @@ export default {
 
     const onCallback = async (headers, body) => {
       const key = String(body.chattype === 'single' ? body.from?.userid ?? '' : body.chatid ?? '')
-      rememberReqId(key, headers?.req_id === undefined || headers.req_id === null ? undefined : String(headers.req_id))
+      const held = rememberReqId(key, headers?.req_id === undefined || headers.req_id === null ? undefined : String(headers.req_id))
+      // Bind the exact callback before an inbound attachment can reorder delivery.
+      const replyRef = held === undefined ? undefined : {}
+      if (replyRef !== undefined) replyRefs.set(replyRef, { ...held, chatKey: key, generation })
       const direct = body.chattype === 'single'
       // Groups only count when the bot was @-ed: the text keeps the mention.
       // A voice message carries its own transcription, which is all of the text
@@ -308,9 +314,8 @@ export default {
       // message into its parts loses which caption sat beside which picture. The
       // words are joined rather than dropped: a caption is the whole instruction.
       const words = mixedText.length === 0 ? text : [text, ...mixedText].filter(part => part !== '').join('\n')
-      // Reply frames go out with the callback's req_id; a failed reply is
-      // logged but the message itself still lands in the core.
       await handlers.onMessage({
+        replyRef,
         chat: { key, kind: direct ? 'direct' : 'group', title: '' },
         sender: { id: String(body.from?.userid ?? ''), name: String(body.from?.name ?? body.from?.userid ?? '') },
         text: words, images, files,
@@ -494,10 +499,35 @@ export default {
       }
     }
 
+    const sendUploadedImage = async (chatKey, body, replyRef, ensureCurrent) => {
+      const held = replyRefs.get(replyRef)
+      if (held?.chatKey === chatKey) {
+        const sent = await serializePassive(held.reqId, async () => {
+          ensureCurrent()
+          const now = Date.now()
+          if (held.generation !== generation || passiveDisabled || retiredReqIds.has(held.reqId)
+            || socket?.readyState !== 1 || now < held.at || held.expiresAt <= now) return undefined
+          try {
+            const result = await request('aibot_respond_msg', body, held.reqId, { retireOnAmbiguous: true })
+            return String(result?.msgid ?? '')
+          } catch (error) {
+            // Once passive publication is attempted, even a known refusal must
+            // not turn into a later active send, including on runner replacement.
+            throw Object.assign(new Error(error.message, { cause: error }), {
+              noReplay: true, permanent: error.permanent, unknown: error.unknown,
+            })
+          }
+        })
+        if (sent !== undefined) return sent
+      }
+      ensureCurrent()
+      return await sendActive(chatKey, body)
+    }
+
     // The core retries the same image object. Resume acknowledged chunks only
     // on the socket that started the upload; a new socket starts a fresh one.
     const uploads = new WeakMap()
-    const sendImage = async (chat, image) => {
+    const sendImage = async (chat, image, replyRef) => {
       if (stopped || stopping.signal.aborted) throw stoppedError()
       const bytes = Buffer.isBuffer(image?.data) ? image.data : Buffer.from(image?.data ?? [])
       if (bytes.length === 0) throw Object.assign(new Error('Empty image'), { permanent: true })
@@ -553,13 +583,12 @@ export default {
         if (error?.permanent === true || socket !== target) uploads.delete(image)
         throw error
       }
-      ensureCurrent()
       try {
-        const messageId = await sendActive(chat.key, { msgtype: 'image', image: { media_id: upload.mediaId } })
+        const messageId = await sendUploadedImage(chat.key, { msgtype: 'image', image: { media_id: upload.mediaId } }, replyRef, ensureCurrent)
         uploads.delete(image)
         return { messageId }
       } catch (error) {
-        if (error?.permanent === true || error?.unknown === true || socket !== target) uploads.delete(image)
+        if (error?.permanent === true || error?.unknown === true || error?.noReplay === true || socket !== target) uploads.delete(image)
         throw error
       }
     }

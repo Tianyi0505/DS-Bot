@@ -461,8 +461,8 @@ test('IM outbound delivers private and group workspace images, blocks traversal/
           events.push({ kind: 'text', chat: chat.key, text: body.text })
           return { messageId: `t-${events.length}` }
         },
-        sendImage: async (chat, image) => {
-          events.push({ kind: 'image', chat: chat.key, name: image.name, mediaType: image.mediaType, bytes: image.data })
+        sendImage: async (chat, image, replyRef) => {
+          events.push({ kind: 'image', chat: chat.key, name: image.name, mediaType: image.mediaType, bytes: image.data, replyRef })
           const next = imageFails.shift()
           if (next !== undefined) throw next
           return { messageId: `i-${events.length}` }
@@ -498,12 +498,25 @@ test('IM outbound delivers private and group workspace images, blocks traversal/
     llm: { listProviders: () => [] },
     workspaceRegistry: { get: () => undefined, resolveByPath: async () => undefined, create: async () => ({ id: 'w1' }), archiveSession: async () => {} },
     sessionController: {
-      prompt: async (request) => { prompts.push(request); return { ok: true } },
+      prompt: async (request) => {
+        prompts.push(request)
+        // Record the admission on the receiving session the way a live DSH Session
+        // exposes it, so the real confirmSessionFlushed can verify durability.
+        const session = agentOf(request.sessionId).session
+        if (session !== undefined && !Array.isArray(session.promptEvents)) {
+          session.promptEvents = []
+          session.snapshotEvents = () => [...session.promptEvents]
+        }
+        session?.promptEvents.push({ type: 'user/message', data: { content: request.content, source: { kind: 'user', rpcId: request.requestId } } })
+        return { ok: true }
+      },
       resolveAgent: async sessionId => ({ agent: agentOf(sessionId) }),
       selectModel: async () => {},
     },
-    sessions: { flush: async () => {} },
+    sessions: { flush: async () => true },
   })
+  const imDurabilityGet = ctx.get
+  ctx.get = name => (name === 'agents' ? agents : imDurabilityGet(name))
   const rt = createRuntime(ctx, { home })
   t.after(async () => {
     adapters.feishu = realFeishu
@@ -528,10 +541,14 @@ test('IM outbound delivers private and group workspace images, blocks traversal/
 
   // 1. Private IM turn: text + 2 workspace images + blocked outside path + follow-up text;
   //    2nd image fails permanently so we verify partial retry via im-retry does not duplicate text or 1st image.
-  await fake.handlers.onMessage({ chat: { key: 'c-dm', kind: 'direct', title: 'Fei' }, sender: { id: 'u1', name: 'Fei' }, text: 'make charts', images: [], files: [], mentioned: false, messageId: 'm2' })
+  const replyRef = {}
+  const prompt = { chat: { key: 'c-dm', kind: 'direct', title: 'Fei' }, sender: { id: 'u1', name: 'Fei' }, images: [], files: [], mentioned: false }
+  await fake.handlers.onMessage({ ...prompt, text: 'make charts', messageId: 'm2', replyRef })
   const rpcId = prompts.at(-1).requestId
   emitEvent('a', 'turn/start', { turn: 1 })
   emitEvent('a', 'user/message', { content: [{ type: 'text', text: 'make charts' }], source: { rpcId } })
+  await fake.handlers.onMessage({ ...prompt, text: 'use blue', messageId: 'm2-followup', replyRef: {} })
+  emitEvent('a', 'user/message', { content: [{ type: 'text', text: 'use blue' }], source: { rpcId: prompts.at(-1).requestId } })
   // Fail the 2nd image with a permanent error so it lands in failedSends for im-retry.
   imageFails.push(undefined, Object.assign(new Error('upload rejected'), { permanent: true }))
   emitEvent('a', 'assistant/message', {
@@ -551,10 +568,21 @@ test('IM outbound delivers private and group workspace images, blocks traversal/
     ['text', 'Follow-up note'],
   ])
   assert.deepEqual(events[1].bytes, PNG)
+  assert.equal(events[1].replyRef, replyRef)
+  assert.equal(events[2].replyRef, replyRef)
   // Retry failed send via im-retry: ONLY b.png is re-sent, never the text or a.png!
   await rt.imEndpoint('im-retry', { id: conn.id })
   await until(() => events.filter(e => e.chat === 'c-dm').length === 5)
   assert.deepEqual(events.slice(4).map(e => [e.kind, e.name]), [['image', 'b.png']])
+  assert.equal(events[4].replyRef, replyRef)
+
+  imageFails.push(Object.assign(new Error('passive send rejected'), { permanent: true, noReplay: true }))
+  emitEvent('a', 'assistant/message', { message: { content: [{ type: 'text', text: '![A](./output/a.png)' }] } })
+  await rt.imWhenIdle()
+  assert.deepEqual(events.slice(5).map(e => [e.kind, e.name]), [['image', 'a.png']])
+  await rt.imEndpoint('im-retry', { id: conn.id })
+  await rt.imWhenIdle()
+  assert.equal(events.length, 6, 'Try again cannot replay a passive image publication failure')
 
   // 2. Mixed-source (non-IM) turn on the same Bot must NOT send text or images to IM.
   events.length = 0
@@ -736,23 +764,43 @@ test('QQ coalescing never lets an unclosed code fence swallow a following image 
   adapters.qq = fake
   const ctx = fakeContext()
   const prompts = []
-  Object.assign(ctx, {
-    llm: { listProviders: () => [] },
-    workspaceRegistry: { get: () => undefined, resolveByPath: async () => undefined, create: async () => ({ id: 'w1' }), archiveSession: async () => {} },
-    sessionController: {
-      prompt: async (request) => { prompts.push(request); return { ok: true } },
-      resolveAgent: async sessionId => ({ agent: {
-        id: sessionId,
-        session: { id: sessionId, workspace: { path: workspace }, requestHeader: () => undefined },
+  const agents = new Map()
+  const agentOf = (id) => {
+    if (!agents.has(id)) {
+      agents.set(id, {
+        id,
+        session: { id, workspace: { path: workspace }, requestHeader: () => undefined },
         followup() {},
         cancel() {},
         inbox: { nextStep: [], nextTurn: [], remove: () => false },
         async whenIdle() {},
-      } }),
+      })
+    }
+    return agents.get(id)
+  }
+  Object.assign(ctx, {
+    llm: { listProviders: () => [] },
+    workspaceRegistry: { get: () => undefined, resolveByPath: async () => undefined, create: async () => ({ id: 'w1' }), archiveSession: async () => {} },
+    sessionController: {
+      prompt: async (request) => {
+        prompts.push(request)
+        // Record the admission on the receiving session the way a live DSH Session
+        // exposes it, so the real confirmSessionFlushed can verify durability.
+        const session = agentOf(request.sessionId).session
+        if (session !== undefined && !Array.isArray(session.promptEvents)) {
+          session.promptEvents = []
+          session.snapshotEvents = () => [...session.promptEvents]
+        }
+        session?.promptEvents.push({ type: 'user/message', data: { content: request.content, source: { kind: 'user', rpcId: request.requestId } } })
+        return { ok: true }
+      },
+      resolveAgent: async sessionId => ({ agent: agentOf(sessionId) }),
       selectModel: async () => {},
     },
-    sessions: { flush: async () => {} },
+    sessions: { flush: async () => true },
   })
+  const imDurabilityGet = ctx.get
+  ctx.get = name => (name === 'agents' ? agents : imDurabilityGet(name))
   const rt = createRuntime(ctx, { home })
   t.after(async () => {
     adapters.qq = realQq
@@ -1143,12 +1191,25 @@ test('an image-only reply over the QQ upload cap leaves an unavailable notice in
     llm: { listProviders: () => [] },
     workspaceRegistry: { get: () => undefined, resolveByPath: async () => undefined, create: async () => ({ id: 'w1' }), archiveSession: async () => {} },
     sessionController: {
-      prompt: async (request) => { prompts.push(request); return { ok: true } },
+      prompt: async (request) => {
+        prompts.push(request)
+        // Record the admission on the receiving session the way a live DSH Session
+        // exposes it, so the real confirmSessionFlushed can verify durability.
+        const session = agent.session
+        if (session !== undefined && !Array.isArray(session.promptEvents)) {
+          session.promptEvents = []
+          session.snapshotEvents = () => [...session.promptEvents]
+        }
+        session?.promptEvents.push({ type: 'user/message', data: { content: request.content, source: { kind: 'user', rpcId: request.requestId } } })
+        return { ok: true }
+      },
       resolveAgent: async () => ({ agent }),
       selectModel: async () => {},
     },
-    sessions: { flush: async () => {} },
+    sessions: { flush: async () => true },
   })
+  const imDurabilityGet3 = ctx.get
+  ctx.get = name => (name === 'agents' ? new Map([['a', agent]]) : imDurabilityGet3(name))
   const rt = createRuntime(ctx, { home })
   t.after(async () => {
     adapters.qq = realQq

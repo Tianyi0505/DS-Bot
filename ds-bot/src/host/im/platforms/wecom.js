@@ -28,6 +28,8 @@ const PASSIVE_REPLY_TTL_MS = 5 * 60_000
 const PASSIVE_REPLY_MARGIN_MS = 30_000
 const SUBSCRIBE_TIMEOUT_MS = 15_000
 const SEND_TIMEOUT_MS = 15_000
+const UPLOAD_CHUNK_BYTES = 512 * 1024
+const UPLOAD_MAX_BYTES = UPLOAD_CHUNK_BYTES * 100
 // Known permanent WeCom credential/config errcodes (invalid secret/corpid/token/agentid/bot or disabled API).
 // Transient errors (-1, 45009/45011 rate limits, session conflicts, unknown codes) retry with backoff.
 const FATAL_SUBSCRIBE_ERRCODES = new Set([40001, 40013, 40014, 40056, 41002, 41004, 48002, 60111])
@@ -51,6 +53,7 @@ const socketError = (error) => {
 
 export default {
   id: 'wecom',
+  imageMaxBytes: UPLOAD_MAX_BYTES,
 
   // The subscription itself is the credential check: a bad bot id or secret
   // fails the aibot_subscribe response.
@@ -119,9 +122,20 @@ export default {
     // timeout/ambiguous failure poisoned that req_id, and never across a socket
     // session — a reconnect clears them all.
     const lastReqId = new Map()
+    const replyRefs = new WeakMap()
     const retiredReqIds = new Set()
     let passiveDisabled = false
     const serializePassive = createChatQueue()
+    // Two callbacks of one chat run in arrival order: a slow encrypted download
+    // on the first must not let the second overtake it into onMessage — that
+    // would invert the conversation and clobber the passive reply req_id with
+    // one from a message the chat has not even read yet. Unrelated chats still
+    // run freely. `serializePassive` keys on req_ids instead, so they cannot share.
+    const inboundOrder = createChatQueue()
+    // The key every inbound branch hands to the core: the user id of a direct
+    // chat, the chat id of a group, falling back to where the template card sits.
+    // The socket listener reads it before queueing so only one chat serializes.
+    const chatKeyOf = (body, card = {}) => String(body.chattype === 'single' ? body.from?.userid ?? '' : body.chatid ?? card.chatid ?? '')
     const retireReqId = (reqId) => {
       if (typeof reqId !== 'string' || reqId === '') return
       if (!passiveDisabled) {
@@ -145,12 +159,18 @@ export default {
       retiredReqIds.clear()
       passiveDisabled = false
     }
-    const rememberReqId = (key, reqId) => {
+    const rememberReqId = (key, reqId, receivedAt) => {
       if (passiveDisabled || typeof reqId !== 'string' || reqId.trim() === '' || retiredReqIds.has(reqId)) return
       lastReqId.delete(key)
-      const at = Date.now()
-      lastReqId.set(key, { reqId, at, expiresAt: at + PASSIVE_REPLY_TTL_MS - PASSIVE_REPLY_MARGIN_MS })
+      // The window runs from when the frame arrived, not from when the queue got
+      // around to it: time spent behind a slow download eats the reply window.
+      const at = receivedAt ?? Date.now()
+      const expiresAt = at + PASSIVE_REPLY_TTL_MS - PASSIVE_REPLY_MARGIN_MS
+      if (expiresAt <= Date.now()) return
+      const held = { reqId, at, expiresAt }
+      lastReqId.set(key, held)
       while (lastReqId.size > LAST_REQ_ID_MAX) lastReqId.delete(lastReqId.keys().next().value)
+      return held
     }
     const passiveReqId = (key) => {
       if (passiveDisabled) return undefined
@@ -232,10 +252,15 @@ export default {
       const req_id = reqId ?? nextReqId()
       // The frame goes out before the wait is registered: a socket that cannot
       // send rejects at once instead of stalling on a 15s answer that never comes.
+      if (stopped || stopping.signal.aborted) throw stoppedError()
+      if (socket?.readyState !== 1 || !subscribed) throw new Error('WeCom socket is not connected')
       try {
         transmit({ cmd, headers: { req_id }, body })
       } catch (error) {
-        if (retireOnAmbiguous) retireReqId(req_id)
+        if (retireOnAmbiguous) {
+          retireReqId(req_id)
+          error.unknown = true
+        }
         throw error
       }
       return new Promise((resolve, reject) => {
@@ -261,9 +286,24 @@ export default {
       })
     }
 
-    const onCallback = async (headers, body) => {
-      const key = String(body.chattype === 'single' ? body.from?.userid ?? '' : body.chatid ?? '')
-      rememberReqId(key, headers?.req_id === undefined || headers.req_id === null ? undefined : String(headers.req_id))
+    const onCallback = async (headers, body, session = {}) => {
+      if (stopped) return
+      const key = chatKeyOf(body)
+      // Inside the serialized item, so the id replaces the previous chat's one
+      // only once the message it came with is the one being handled. Only a
+      // frame of the live socket session counts: a callback that waited out a
+      // reconnect behind a slow download would otherwise resurrect the dead
+      // socket's req_id on the new one, and aibot_respond_msg would go nowhere.
+      // The message itself is still delivered — replies to it take the active
+      // aibot_send_msg instead.
+      let replyRef
+      if (session.isCurrentSession?.() !== false) {
+        const held = rememberReqId(key, headers?.req_id === undefined || headers.req_id === null ? undefined : String(headers.req_id), session.receivedAt)
+        if (held !== undefined) {
+          replyRef = {}
+          replyRefs.set(replyRef, { ...held, chatKey: key, generation })
+        }
+      }
       const direct = body.chattype === 'single'
       // Groups only count when the bot was @-ed: the text keeps the mention.
       // A voice message carries its own transcription, which is all of the text
@@ -307,7 +347,9 @@ export default {
       const words = mixedText.length === 0 ? text : [text, ...mixedText].filter(part => part !== '').join('\n')
       // Reply frames go out with the callback's req_id; a failed reply is
       // logged but the message itself still lands in the core.
+      if (stopped) return
       await handlers.onMessage({
+        replyRef,
         chat: { key, kind: direct ? 'direct' : 'group', title: '' },
         sender: { id: String(body.from?.userid ?? ''), name: String(body.from?.name ?? body.from?.userid ?? '') },
         text: words, images, files,
@@ -317,9 +359,10 @@ export default {
     }
 
     const onEvent = async (headers, body) => {
+      if (stopped) return
       if (body.event?.event_type !== 'template_card_event' && body.event_type !== 'template_card_event') return
       const card = body.event?.template_card_event ?? body.template_card_event ?? {}
-      const key = String(body.chattype === 'single' ? body.from?.userid ?? '' : body.chatid ?? card.chatid ?? '')
+      const key = chatKeyOf(body, card)
       await handlers.onAction({
         chat: { key, kind: body.chattype === 'single' ? 'direct' : 'group', title: '' },
         sender: { id: String(body.from?.userid ?? card.userid ?? ''), name: '' },
@@ -418,9 +461,27 @@ export default {
           return
         }
         if (packet.cmd === 'aibot_msg_callback') {
-          void onCallback(packet.headers, packet.body ?? {}).catch(error => env.log?.warn?.('ds-bot im: wecom message failed: %s', error?.message ?? error))
+          const body = packet.body ?? {}
+          // The session and the arrival time are pinned now: the queue can run
+          // this callback long after a reconnect replaced the socket, and only
+          // the pinned checks can tell whether its req_id is still usable and
+          // how much of the passive reply window is already gone.
+          const session = {
+            isCurrentSession: () => !stopped && generation === gen && socket === next,
+            receivedAt: Date.now(),
+          }
+          const key = chatKeyOf(body)
+          // A frame with no chat at all orders nothing, so keyless events do
+          // not wait on each other in a shared empty-key queue.
+          const task = () => onCallback(packet.headers, body, session)
+          void (key === '' ? task() : inboundOrder(key, task))
+            .catch(error => env.log?.warn?.('ds-bot im: wecom message failed: %s', error?.message ?? error))
         } else if (packet.cmd === 'aibot_event_callback') {
-          void onEvent(packet.headers, packet.body ?? {}).catch(error => env.log?.warn?.('ds-bot im: wecom event failed: %s', error?.message ?? error))
+          const body = packet.body ?? {}
+          const key = chatKeyOf(body, body.event?.template_card_event ?? body.template_card_event ?? {})
+          const task = () => onEvent(packet.headers, body)
+          void (key === '' ? task() : inboundOrder(key, task))
+            .catch(error => env.log?.warn?.('ds-bot im: wecom event failed: %s', error?.message ?? error))
         }
       })
       next.on('close', () => {
@@ -491,7 +552,105 @@ export default {
       }
     }
 
+    const requireImageReply = (chatKey, replyRef) => {
+      const held = replyRefs.get(replyRef)
+      const now = Date.now()
+      let reason
+      if (held === undefined) reason = 'missing or replaced connection'
+      else if (held.chatKey !== chatKey) reason = 'different chat'
+      else if (held.generation !== generation) reason = 'reconnected'
+      else if (passiveDisabled) reason = 'passive replies disabled'
+      else if (retiredReqIds.has(held.reqId)) reason = 'retired callback'
+      else if (now < held.at || held.expiresAt <= now) reason = 'expired callback'
+      if (reason !== undefined) {
+        throw Object.assign(new Error('WeCom image reply callback is unavailable'), { noReplay: true, reason, phase: 'callback' })
+      }
+      return held.reqId
+    }
+
+    // The core retries the same image object. Resume acknowledged chunks only
+    // on the socket that started the upload; a new socket starts a fresh one.
+    const uploads = new WeakMap()
+    const sendImage = async (chat, image, replyRef) => {
+      if (stopped || stopping.signal.aborted) throw stoppedError()
+      let reqId
+      try { reqId = requireImageReply(chat.key, replyRef) } catch (error) {
+        uploads.delete(image)
+        throw error
+      }
+      const bytes = Buffer.isBuffer(image?.data) ? image.data : Buffer.from(image?.data ?? [])
+      if (bytes.length === 0) throw Object.assign(new Error('Empty image'), { permanent: true })
+      if (bytes.length > UPLOAD_MAX_BYTES) throw Object.assign(new Error('Image too large for WeCom'), { permanent: true })
+      if (socket?.readyState !== 1 || !subscribed) throw new Error('WeCom socket is not connected')
+      const target = socket
+      const ensureCurrent = () => {
+        if (stopped) throw new Error('WeCom connection stopped before the send was acknowledged')
+        if (socket !== target || !subscribed) throw new Error('WeCom socket closed before send was acknowledged')
+      }
+      const uploadRequest = (cmd, body) => {
+        ensureCurrent()
+        return request(cmd, body)
+      }
+      let upload = uploads.get(image)
+      if (upload?.socket !== target) {
+        upload = { socket: target, nextChunk: 0 }
+        uploads.set(image, upload)
+      }
+      try {
+        if (upload.id === undefined) {
+          const started = await uploadRequest('aibot_upload_media_init', {
+            type: 'image', filename: image.name || 'image.png', total_size: bytes.length,
+            total_chunks: Math.ceil(bytes.length / UPLOAD_CHUNK_BYTES),
+          })
+          if (typeof started?.upload_id !== 'string' || started.upload_id.trim() === '') {
+            throw new Error('WeCom image upload did not return an upload_id')
+          }
+          upload.id = started.upload_id
+        }
+        if (upload.mediaId === undefined) {
+          for (let offset = upload.nextChunk * UPLOAD_CHUNK_BYTES; offset < bytes.length; offset += UPLOAD_CHUNK_BYTES) {
+            await uploadRequest('aibot_upload_media_chunk', {
+              upload_id: upload.id, chunk_index: upload.nextChunk,
+              base64_data: bytes.subarray(offset, offset + UPLOAD_CHUNK_BYTES).toString('base64'),
+            })
+            upload.nextChunk += 1
+          }
+          const finished = await uploadRequest('aibot_upload_media_finish', { upload_id: upload.id })
+          if (typeof finished?.media_id !== 'string' || finished.media_id.trim() === '') {
+            upload.id = undefined
+            upload.nextChunk = 0
+            throw new Error('WeCom image upload did not return a media_id')
+          }
+          upload.mediaId = finished.media_id
+        }
+      } catch (error) {
+        // An uncertain upload may be restarted: none of its frames publishes to
+        // the chat, and we cannot assume an unacknowledged chunk is reusable.
+        if (error?.unknown === true || error?.permanent === true || socket !== target) uploads.delete(image)
+        if (error?.unknown === true) {
+          throw Object.assign(new Error('WeCom did not answer the image upload'), { phase: 'upload' })
+        }
+        error.phase = 'upload'
+        throw error
+      }
+      try {
+        const result = await serializePassive(reqId, async () => {
+          requireImageReply(chat.key, replyRef)
+          ensureCurrent()
+          return request('aibot_respond_msg', { msgtype: 'image', image: { media_id: upload.mediaId } }, reqId, { retireOnAmbiguous: true })
+        })
+        uploads.delete(image)
+        return { messageId: String(result?.msgid ?? '') }
+      } catch (error) {
+        if (error?.unknown === true || error?.permanent === true || error?.noReplay === true || socket !== target) uploads.delete(image)
+        if (error?.unknown === true) error.noReplay = true
+        error.phase ??= 'publication'
+        throw error
+      }
+    }
+
     return {
+      sendImage,
       send: async (chat, message) => {
         if (stopped || stopping.signal.aborted) throw stoppedError()
         const { text, buttons } = message

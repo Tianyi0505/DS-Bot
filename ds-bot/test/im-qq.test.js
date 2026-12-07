@@ -300,14 +300,14 @@ test('a platform that refuses markdown gets the same reply as plain text', async
   fake.replies['/v2/users/u1/messages'] = (params) => (params.msg_type === 2
     ? { result: { err_code: 40034090, message: 'markdown not allowed' } }
     : { result: { id: '930' } })
-  const text = '**加粗**与 `a**b**c`'
+  const text = '**加粗**与 `a**b**c`，还有 ``a ` b``'
   await handle.send({ key: 'u1', kind: 'direct' }, { text })
   const posts = fake.calls.filter(call => call.path === '/v2/users/u1/messages')
   assert.equal(posts.length, 2)
   assert.equal(posts[0].params.msg_type, 2)
   assert.equal(posts[0].params.markdown.content, text)
   assert.equal(posts[1].params.msg_type, 0)
-  assert.equal(posts[1].params.content, '加粗与 a**b**c')
+  assert.equal(posts[1].params.content, '加粗与 a**b**c，还有 a ` b')
 })
 
 test('a retried reply resends only the chunks QQ did not take', async (t) => {
@@ -1027,22 +1027,42 @@ test('stop() during a 401 token refresh with a hung HTTP body immediately aborts
   }))
   const ctx = fakeContext()
   const prompts = []
+  const agents = new Map()
+  const agentOf = (id) => {
+    if (!agents.has(id)) {
+      agents.set(id, {
+        id,
+        session: { id, requestHeader: () => undefined },
+        followup() {}, steer() {}, cancel() {},
+        inbox: { nextStep: [], nextTurn: [], remove: () => false },
+        async whenIdle() {},
+      })
+    }
+    return agents.get(id)
+  }
   Object.assign(ctx, {
     llm: { listProviders: () => [] },
     workspaceRegistry: { get: () => undefined, resolveByPath: async () => undefined, create: async () => ({ id: 'w1' }), archiveSession: async () => {} },
     sessionController: {
-      prompt: async (request) => { prompts.push(request); return { ok: true } },
-      resolveAgent: async sessionId => ({
-        id: sessionId,
-        session: { id: sessionId, requestHeader: () => undefined },
-        followup() {}, steer() {}, cancel() {},
-        inbox: { nextStep: [], nextTurn: [], remove: () => false },
-        async whenIdle() {},
-      }),
+      prompt: async (request) => {
+        prompts.push(request)
+        // Record the admission on the receiving session the way a live DSH Session
+        // exposes it, so the real confirmSessionFlushed can verify durability.
+        const session = agentOf(request.sessionId).session
+        if (session !== undefined && !Array.isArray(session.promptEvents)) {
+          session.promptEvents = []
+          session.snapshotEvents = () => [...session.promptEvents]
+        }
+        session?.promptEvents.push({ type: 'user/message', data: { content: request.content, source: { kind: 'user', rpcId: request.requestId } } })
+        return { ok: true }
+      },
+      resolveAgent: async sessionId => ({ agent: agentOf(sessionId) }),
       selectModel: async () => {},
     },
-    sessions: { flush: async () => {} },
+    sessions: { flush: async () => true },
   })
+  const imDurabilityGet = ctx.get
+  ctx.get = name => (name === 'agents' ? agents : imDurabilityGet(name))
   const rt = createRuntime(ctx, { home, im: { qq: { api, token: api } } })
   t.after(async () => {
     hangSecondToken = false

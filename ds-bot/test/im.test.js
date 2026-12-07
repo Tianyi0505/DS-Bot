@@ -122,8 +122,10 @@ async function start({ platform = 'telegram', adapter, seed, home, services = {}
       prompt: async (request) => { prompts.push(request); return { ok: true } },
       resolveAgent: async sessionId => ({ agent: agentOf(sessionId) }),
       selectModel: async () => {},
+      create: async () => ({ sessionId: `im-session-${agents.size + 1}` }),
     },
     sessions: { flush: async () => {} },
+    sessionTitle: { rename: async () => {} },
   })
   const fake = adapter ?? fakeAdapter()
   const real = adapters[platform]
@@ -158,6 +160,7 @@ async function start({ platform = 'telegram', adapter, seed, home, services = {}
 
 const FIELDS = {
   telegram: { token: 'tok-1234' },
+  wecom: { botId: 'wecom-test', secret: 'mock-not-a-secret' },
   dingtalk: { clientId: 'cli-1', clientSecret: 'sec-1234' },
   feishu: { domain: 'feishu', appId: 'app-1', appSecret: 'sec-1' },
   qq: { appId: '1020', appSecret: 'sec-1' },
@@ -6239,4 +6242,645 @@ test('dispose drains an in-flight token card send and persists delivered state s
     0,
     'restart must not resend a form card that finished delivering during dispose',
   )
+})
+
+
+const setImPolicy = (s, botId, patch = {}) => s.rt.updateBot(botId, { imPolicy: { autoApprove: false, sessionMode: 'reuse', idleMinutes: 30, ...patch } })
+const wecomConnection = async (s, imPolicy = {}) => {
+  s.ctx.sessions.get = id => s.agentOf(id).session
+  s.ctx.sessions.flush = async () => true
+  await setImPolicy(s, 'a', imPolicy)
+  const view = await s.rt.imEndpoint('im-add', { platform: 'wecom', botId: 'a', fields: FIELDS.wecom })
+  const conn = s.rt.state.im.connections[view.id]
+  conn.paired.push({ id: 'u1', name: 'U1', at: 1 }, { id: 'u2', name: 'U2', at: 1 })
+  await s.rt.save()
+  return conn
+}
+
+test('Bot IM policy owns settings and connection payloads reject removed policy atomically', async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  const conn = await wecomConnection(s, { autoApprove: true, sessionMode: 'idle' })
+  const before = JSON.stringify(conn)
+  for (const wecom of [{}, null, undefined]) {
+    await assert.rejects(s.rt.imEndpoint('im-update', { id: conn.id, enabled: false, wecom }), /Bot settings/)
+    await assert.rejects(s.rt.imEndpoint('im-add', { platform: 'wecom', botId: 'a', fields: FIELDS.wecom, wecom }), /Bot settings/)
+  }
+  assert.equal(JSON.stringify(conn), before)
+  assert.equal(Object.hasOwn(s.rt.imView().connections[0], 'wecom'), false)
+  assert.deepEqual(s.rt.state.bots.a.imPolicy, { autoApprove: true, sessionMode: 'idle', idleMinutes: 30 })
+})
+
+test('non-WeCom connections also reject removed connection policy', async t => {
+  const s = await start(); t.after(s.stop)
+  const conn = await add(s)
+  await assert.rejects(s.rt.imEndpoint('im-update', { id: conn.id, wecom: {} }), /Bot settings/)
+  await assert.rejects(s.rt.imEndpoint('im-add', { platform: 'telegram', botId: 'a', fields: FIELDS.telegram, wecom: {} }), /Bot settings/)
+})
+
+test('WeCom legacy routing remains foreground until policy is explicitly saved', async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  const view = await add(s)
+  const conn = s.rt.state.im.connections[view.id]
+  conn.paired.push({ id: 'u1', at: 1 }); await s.rt.save()
+  await dm(s, 'u1', 'legacy', { messageId: 'legacy' })
+  assert.equal(s.prompts.at(-1).sessionId, 'a')
+  await setImPolicy(s, 'a')
+  await dm(s, 'u1', 'opt in', { messageId: 'optin' })
+  assert.notEqual(s.prompts.at(-1).sessionId, 'a')
+  assert.equal(s.rt.state.bots.a.sessionId, 'a')
+})
+
+test('Bot IM settings are independent and chat targets never grant automatic admission', async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  const conn = await wecomConnection(s, { sessionMode: 'new' })
+  await setImPolicy(s, 'b', { autoApprove: true, sessionMode: 'reuse' })
+  conn.chats['dm-u1'] = { kind: 'direct', target: { botId: 'b' } }
+  await dm(s, 'u1', 'target first', { messageId: 'target-1' })
+  const first = s.prompts.at(-1).sessionId
+  await dm(s, 'u1', 'target second', { messageId: 'target-2' })
+  assert.equal(s.prompts.at(-1).sessionId, first, 'actual Bot b policy reuses despite default a being new')
+  assert.equal(s.rt.taskBySession(first).bot.id, 'b')
+  conn.chats['dm-new'] = { kind: 'direct', target: { botId: 'b' } }
+  await dm(s, 'new', 'request')
+  assert.match(s.fake.sent.at(-1).text, /allow it in Settings/)
+  await s.rt.imAutoApprove()
+  assert.ok(conn.requests.some(request => request.id === 'new'))
+  assert.ok(!conn.paired.some(account => account.id === 'new'), 'open chat target cannot grant admission')
+  await s.rt.imEndpoint('im-update', { id: conn.id, botId: 'b' })
+  await s.rt.imAutoApprove()
+  assert.ok(conn.paired.some(account => account.id === 'new'), 'rebound default Bot supplies its own admission setting')
+  assert.equal(s.rt.state.bots.a.imPolicy.sessionMode, 'new')
+  assert.equal(s.rt.state.bots.b.imPolicy.sessionMode, 'reuse')
+})
+
+test('Bot IM rebind inherits destination settings without copying policy or changing old request allocation', async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  const conn = await wecomConnection(s, { sessionMode: 'reuse' })
+  await setImPolicy(s, 'b', { sessionMode: 'new' })
+  await dm(s, 'u1', 'a message', { messageId: 'a-message' })
+  const oldSid = s.prompts.at(-1).sessionId
+  await s.rt.imEndpoint('im-update', { id: conn.id, botId: 'b' })
+  const before = s.prompts.length
+  conn.seenInbound = []
+  await dm(s, 'u1', 'old redelivery', { messageId: 'a-message' })
+  assert.equal(s.prompts.length, before)
+  await dm(s, 'u1', 'b message', { messageId: 'b-message-1' })
+  const b1 = s.prompts.at(-1).sessionId
+  await dm(s, 'u1', 'b next', { messageId: 'b-message-2' })
+  const b2 = s.prompts.at(-1).sessionId
+  assert.notEqual(b1, oldSid)
+  assert.notEqual(b2, b1)
+  assert.equal(s.rt.taskBySession(b1).bot.id, 'b')
+  assert.equal(s.rt.taskBySession(b2).bot.id, 'b')
+  assert.equal(s.rt.state.bots.a.imPolicy.sessionMode, 'reuse')
+})
+
+test('Bot IM same-Bot connections keep independent source sessions under shared policy', async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  const first = await wecomConnection(s)
+  const firstHandler = s.fake.handlers
+  await firstHandler.onMessage({ chat: { key: 'dm-u1', kind: 'direct' }, sender: { id: 'u1' }, text: 'one', messageId: 'same' })
+  const one = s.prompts.at(-1).sessionId
+  const secondView = await add(s)
+  const second = s.rt.state.im.connections[secondView.id]
+  second.paired.push({ id: 'u1', at: 1 })
+  await dm(s, 'u1', 'two', { messageId: 'same' })
+  const two = s.prompts.at(-1).sessionId
+  assert.notEqual(one, two)
+  assert.notEqual(Object.keys(first.imConversations)[0], Object.keys(second.imConversations)[0])
+  await firstHandler.onMessage({ chat: { key: 'dm-u1', kind: 'direct' }, sender: { id: 'u1' }, text: 'one again', messageId: 'next' })
+  assert.equal(s.prompts.at(-1).sessionId, one)
+  await setImPolicy(s, 'a', { sessionMode: 'new' })
+  await dm(s, 'u1', 'new under shared setting', { messageId: 'next' })
+  assert.notEqual(s.prompts.at(-1).sessionId, two)
+})
+
+test('Bot IM policy changes preserve pending request reservation and old durable deduplication', async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  const conn = await wecomConnection(s, { sessionMode: 'reuse' })
+  const prompt = s.ctx.sessionController.prompt
+  let failing = true
+  s.ctx.sessionController.prompt = async request => { if (failing) throw new Error('mock not admitted'); return prompt(request) }
+  await dm(s, 'u1', 'pending', { messageId: 'pending' })
+  const reserved = s.rt.state.bots.a.tasks[0].sessionId
+  await setImPolicy(s, 'a', { sessionMode: 'new' })
+  failing = false
+  await dm(s, 'u1', 'retry pending', { messageId: 'pending' })
+  assert.equal(s.prompts.at(-1).sessionId, reserved)
+  assert.equal(s.rt.state.bots.a.tasks.length, 1)
+  await dm(s, 'u1', 'new', { messageId: 'fresh' })
+  assert.notEqual(s.prompts.at(-1).sessionId, reserved)
+  conn.seenInbound = []
+  const before = s.prompts.length
+  await dm(s, 'u1', 'old retry', { messageId: 'pending' })
+  assert.equal(s.prompts.length, before)
+})
+
+test('Bot IM actual legacy target and rooms retain routing while other platforms apply Bot policy', async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  const conn = await wecomConnection(s, { autoApprove: true, sessionMode: 'new' })
+  conn.chats['dm-u1'] = { kind: 'direct', target: { botId: 'b' } }
+  await dm(s, 'u1', 'legacy target', { messageId: 'legacy-b' })
+  assert.equal(s.prompts.at(-1).sessionId, 'b')
+  conn.chats['dm-u1'].target = { roomId: 'r1' }
+  await dm(s, 'u1', 'room', { messageId: 'room' })
+  assert.equal(s.prompts.at(-1).sessionId, 'r1')
+  const other = await start(); t.after(other.stop)
+  await setImPolicy(other, 'a', { autoApprove: true, sessionMode: 'new' })
+  const telegram = await add(other)
+  other.rt.state.im.connections[telegram.id].paired.push({ id: 'u1', at: 1 })
+  await dm(other, 'u1', 'telegram', { messageId: 'telegram' })
+  assert.notEqual(other.prompts.at(-1).sessionId, 'a')
+  await dm(other, 'unpaired', 'telegram request')
+  await other.rt.imAutoApprove()
+  assert.ok(other.rt.state.im.connections[telegram.id].paired.some(account => account.id === 'unpaired'))
+})
+
+test('Bot IM policy review keeps source threads without granting automatic admission', async t => {
+  const seed = TEAM()
+  seed.bots.a.imPolicy = { autoApprove: true, sessionMode: 'new', idleMinutes: 1, migrationReview: 'conflict' }
+  const s = await start({ platform: 'wecom', seed }); t.after(s.stop)
+  s.ctx.sessions.get = id => s.agentOf(id).session
+  s.ctx.sessions.flush = async () => true
+  const view = await add(s)
+  const conn = s.rt.state.im.connections[view.id]
+  conn.paired.push({ id: 'u1', at: 1 })
+  await dm(s, 'u1', 'one', { messageId: 'review-1' })
+  const sid = s.prompts.at(-1).sessionId
+  await dm(s, 'u1', 'two', { messageId: 'review-2' })
+  assert.notEqual(sid, 'a')
+  assert.equal(s.prompts.at(-1).sessionId, sid)
+  await dm(s, 'new', 'request')
+  await s.rt.imAutoApprove()
+  assert.ok(!conn.paired.some(account => account.id === 'new'))
+  assert.equal(s.rt.state.bots.a.imPolicy.migrationReview, 'conflict')
+})
+
+test('Bot IM command gates and stop use resolved target source rather than the connection default', async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  const conn = await wecomConnection(s)
+  await setImPolicy(s, 'b', { sessionMode: 'reuse' })
+  conn.chats['dm-u1'] = { kind: 'direct', target: { botId: 'b' } }
+  await dm(s, 'u1', 'work', { messageId: 'command-work' })
+  const sid = s.prompts.at(-1).sessionId
+  await dm(s, 'u1', '/steer adjust', { messageId: 'command-steer' })
+  assert.equal(s.prompts.at(-1).sessionId, sid)
+  assert.equal(s.prompts.at(-1).mode, 'steer')
+  assert.equal(s.agentOf('a').followed, undefined)
+  assert.equal(s.agentOf('b').followed, undefined)
+  await dm(s, 'u1', '/bg', { messageId: 'command-bg' })
+  assert.equal(s.rt.state.bots.b.sessionId, 'b')
+  assert.equal(s.rt.state.bots.b.tasks.length, 1)
+  const stopped = []
+  s.rt.stopTask = async (botId, taskId) => { stopped.push({ botId, taskId }); return true }
+  s.rt.stopChat = async () => { assert.fail('independent IM stop must not stop a foreground Bot') }
+  await dm(s, 'u1', '/stop', { messageId: 'command-stop' })
+  assert.deepEqual(stopped, [{ botId: 'b', taskId: s.rt.taskBySession(sid).task.id }])
+})
+
+for (const change of ['rebind', 'opt-in']) test(`Bot IM aborts stale admission after upload await on ${change}`, async t => {
+  let entered
+  const ready = new Promise(resolve => { entered = resolve })
+  let release
+  const blocked = new Promise(resolve => { release = resolve })
+  const s = await start({ platform: 'wecom', services: { fileUploads: { uploadStream: async () => { entered(); await blocked; return { receiptId: 'mock-receipt' } } } } }); t.after(s.stop)
+  const view = change === 'rebind' ? await wecomConnection(s) : await add(s)
+  const conn = s.rt.state.im.connections[view.id]
+  if (change === 'opt-in') conn.paired.push({ id: 'u1', at: 1 })
+  const sending = dm(s, 'u1', 'file awaiting upload', { messageId: 'stale-upload', files: [{ name: 'a.txt', data: Buffer.from('mock') }] })
+  await ready
+  if (change === 'rebind') await s.rt.imEndpoint('im-update', { id: conn.id, botId: 'b' })
+  else await setImPolicy(s, 'a')
+  release()
+  await sending
+  assert.equal(s.prompts.length, 0, 'no business input may enter a stale target/policy session')
+})
+
+test('Bot IM automatic worker rechecks default policy after each awaited pairing', async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  const conn = await wecomConnection(s, { autoApprove: true })
+  conn.requests.push({ id: 'pending-1', chatKey: 'dm-pending-1', chatKind: 'direct' }, { id: 'pending-2', chatKey: 'dm-pending-2', chatKind: 'direct' })
+  const save = s.rt.save
+  s.rt.save = async options => {
+    const result = await save(options)
+    if (conn.paired.some(account => account.id === 'pending-1')) s.rt.state.bots.a.imPolicy = { autoApprove: false, sessionMode: 'reuse', idleMinutes: 30 }
+    return result
+  }
+  await s.rt.imAutoApprove()
+  assert.ok(conn.paired.some(account => account.id === 'pending-1'))
+  assert.ok(!conn.paired.some(account => account.id === 'pending-2'))
+  assert.ok(conn.requests.some(request => request.id === 'pending-2'))
+})
+
+test('WeCom idle uses receipt times, strict boundary, successful admission and source isolation', async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  const conn = await wecomConnection(s, { sessionMode: 'idle', idleMinutes: 30 })
+  const at = 100_000
+  await dm(s, 'u1', 'first', { messageId: 'i1', receivedAt: at })
+  const first = s.prompts.at(-1).sessionId
+  assert.notEqual(first, 'a')
+  const firstTask = s.rt.state.bots.a.tasks[0]
+  assert.equal(firstTask.origin, 'im')
+  assert.equal(firstTask.inheritedSegments, undefined)
+  assert.equal(firstTask.contextSummary, undefined)
+  await dm(s, 'u1', '/start', { messageId: 'cmd', receivedAt: at + 25 * 60_000 })
+  await dm(s, 'u1', 'exact boundary', { messageId: 'i2', receivedAt: at + 30 * 60_000 })
+  assert.equal(s.prompts.at(-1).sessionId, first)
+  await dm(s, 'u1', 'after boundary', { messageId: 'i3', receivedAt: at + 60 * 60_000 + 1 })
+  const second = s.prompts.at(-1).sessionId
+  assert.notEqual(second, first)
+  assert.equal(firstTask.status, 'running')
+  assert.equal(s.agentOf(first).cancelled, undefined)
+  await dm(s, 'u2', 'other sender', { messageId: 'i4', receivedAt: at + 60 * 60_000 + 2 })
+  assert.notEqual(s.prompts.at(-1).sessionId, second)
+  assert.equal(s.rt.state.bots.a.sessionId, 'a')
+  const before = JSON.stringify(conn.imConversations)
+  await dm(s, 'u1', 'duplicate', { messageId: 'i3', receivedAt: at + 100 * 60_000 })
+  assert.equal(JSON.stringify(conn.imConversations), before)
+})
+
+test('WeCom new keeps old question cards on the original task and sends its output to source', async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  const conn = await wecomConnection(s, { sessionMode: 'new' })
+  await dm(s, 'u1', 'first', { messageId: 'n1', receivedAt: 1 })
+  const first = s.prompts.at(-1).sessionId
+  s.imTurn(first)
+  const result = await s.rt.teamTools.find(tool => tool.name === 'ask_user').execute({ question: 'Choose', options: [{ label: 'A' }, { label: 'B' }] }, { agent: { id: first }, concludeTurn() {} })
+  assert.doesNotMatch(String(result), /cannot show/)
+  await s.rt.imWhenIdle()
+  assert.ok(s.rt.state.questions[first])
+  s.emitEvent(first, 'turn/end', { reason: 'complete' })
+  await s.flush()
+  assert.equal(s.rt.state.bots.a.tasks[0].status, 'waiting_work')
+  await dm(s, 'u1', 'second', { messageId: 'n2', receivedAt: 2 })
+  assert.notEqual(s.prompts.at(-1).sessionId, first)
+  const clock = JSON.stringify(conn.imConversations)
+  await dm(s, 'u1', '1', { messageId: 'answer', receivedAt: 999_999 })
+  assert.equal(s.agentOf(first).followed, 1)
+  assert.equal(s.rt.state.questions[first], undefined)
+  assert.equal(JSON.stringify(conn.imConversations), clock)
+  const sentBefore = s.fake.sent.length
+  s.emitEvent(first, 'assistant/message', { message: { content: [{ type: 'text', text: 'old task answer' }] } })
+  await s.rt.imWhenIdle()
+  assert.ok(s.fake.sent.slice(sentBefore).some(item => item.chat.key === 'dm-u1' && item.text.includes('old task answer')))
+  assert.equal(s.agentOf('a').followed, undefined)
+})
+
+test('WeCom reuse reopens completed IM tasks without a foreground report', async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  await wecomConnection(s)
+  await dm(s, 'u1', 'one', { messageId: 'r1' })
+  const sid = s.prompts.at(-1).sessionId
+  s.emitEvent(sid, 'turn/end', { reason: 'complete' })
+  await waitFor(() => s.rt.state.bots.a.tasks[0].status === 'completed')
+  assert.equal(s.agentOf('a').followed, undefined)
+  await dm(s, 'u1', 'two', { messageId: 'r2' })
+  assert.equal(s.prompts.at(-1).sessionId, sid)
+  assert.equal(s.rt.taskOwners.get(sid).taskId, s.rt.state.bots.a.tasks[0].id)
+})
+
+test('WeCom attachment receipts use the newly allocated task session', async t => {
+  const uploads = []
+  const s = await start({ platform: 'wecom', services: { fileUploads: { uploadStream: async ({ sessionId }) => { uploads.push(sessionId); return { receiptId: 'mock-receipt' } } } } }); t.after(s.stop)
+  await wecomConnection(s, { sessionMode: 'new' })
+  await dm(s, 'u1', 'file', { messageId: 'f1', files: [{ name: 'a.txt', data: Buffer.from('mock') }] })
+  assert.deepEqual(uploads, [s.prompts.at(-1).sessionId])
+  assert.notEqual(uploads[0], 'a')
+})
+
+test('WeCom automatic admission shares pairing and only runs for writable owner-enabled connections', async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  const conn = await wecomConnection(s, { autoApprove: true })
+  await dm(s, 'new-user', 'first contact')
+  assert.equal(s.prompts.length, 0, 'first unpaired message is not replayed')
+  assert.match(s.fake.sent.at(-1).text, /again once connected/)
+  await Promise.all([s.rt.imAutoApprove(), s.rt.imAutoApprove()])
+  assert.equal(conn.paired.filter(item => item.id === 'new-user').length, 1)
+  assert.equal(conn.requests.length, 0)
+  assert.ok(conn.chats['dm-new-user'])
+  await dm(s, 'new-user', 'resent', { messageId: 'resent' })
+  assert.equal(s.prompts.length, 1)
+  conn.enabled = false
+  conn.requests.push({ id: 'disabled', name: 'D', chatKey: 'dm-disabled', chatKind: 'direct' })
+  await s.rt.imAutoApprove()
+  assert.ok(!conn.paired.some(item => item.id === 'disabled'))
+})
+
+
+test('WeCom failed admission and redelivery reuse the reservation without advancing the idle clock', async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  const conn = await wecomConnection(s, { sessionMode: 'new' })
+  const prompt = s.ctx.sessionController.prompt
+  let fail = true
+  s.ctx.sessionController.prompt = async request => { if (fail) throw new Error('mock admission failed'); return prompt(request) }
+  await dm(s, 'u1', 'first', { messageId: 'fail', receivedAt: 10 })
+  assert.equal(s.prompts.length, 0)
+  const task = s.rt.state.bots.a.tasks[0]
+  assert.deepEqual(conn.imConversations, {})
+  fail = false
+  await dm(s, 'u1', 'first', { messageId: 'fail', receivedAt: 999 })
+  assert.equal(s.prompts[0].sessionId, task.sessionId)
+  assert.equal(s.rt.state.bots.a.tasks.length, 1)
+  assert.equal(Object.values(conn.imConversations)[0].lastBusinessReceivedAt, 10)
+  const before = s.prompts.length
+  conn.seenInbound = []
+  await dm(s, 'u1', 'first', { messageId: 'fail', receivedAt: 9999 })
+  assert.equal(s.prompts.length, before)
+})
+
+test('WeCom concurrent source admission is serialized but idle uses arrival not queue time', async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  const conn = await wecomConnection(s, { sessionMode: 'idle', idleMinutes: 30 })
+  const prompt = s.ctx.sessionController.prompt
+  let release
+  const blocked = new Promise(resolve => { release = resolve })
+  let entered
+  const ready = new Promise(resolve => { entered = resolve })
+  s.ctx.sessionController.prompt = async request => { entered(); await blocked; return prompt(request) }
+  const first = dm(s, 'u1', 'first', { messageId: 'c1', receivedAt: 1 })
+  await ready
+  const second = dm(s, 'u1', 'second', { messageId: 'c2', receivedAt: 30 * 60_000 + 1 })
+  release()
+  await Promise.all([first, second])
+  assert.equal(s.prompts.length, 2)
+  assert.equal(s.prompts[0].sessionId, s.prompts[1].sessionId)
+  assert.equal(s.rt.state.bots.a.tasks.length, 1)
+  assert.equal(Object.values(conn.imConversations)[0].lastBusinessReceivedAt, 30 * 60_000 + 1)
+})
+
+test('WeCom restart preserves reuse pointer, idle clock, old cards and source output', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'dsb-wecom-restart-'))
+  let active
+  t.after(async () => { await active?.close(); rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }) })
+  const s = active = await start({ platform: 'wecom', home, seed: TEAM() })
+  const conn = await wecomConnection(s, { sessionMode: 'idle', idleMinutes: 30 })
+  await dm(s, 'u1', 'first', { messageId: 'before', receivedAt: 100 })
+  const sid = s.prompts.at(-1).sessionId
+  s.imTurn(sid)
+  await s.rt.teamTools.find(tool => tool.name === 'show_view').execute({ title: 'Old view', view: { type: 'confirm', id: 'keep' } }, { agent: { id: sid }, concludeTurn() {} })
+  await s.rt.imWhenIdle()
+  await s.rt.save({ required: true })
+  await s.close()
+  const r = active = await start({ platform: 'wecom', home })
+  await waitFor(() => r.fake.handlers !== null)
+  r.ctx.sessions.get = id => r.agentOf(id).session
+  r.ctx.sessions.flush = async () => true
+  const restored = r.rt.state.im.connections[conn.id]
+  assert.equal(Object.values(restored.imConversations)[0].lastBusinessReceivedAt, 100)
+  assert.ok(r.rt.state.views[sid])
+  await dm(r, 'u1', 'next', { messageId: 'after', receivedAt: 30 * 60_000 + 100 })
+  assert.equal(r.prompts.at(-1).sessionId, sid)
+  r.emitEvent(sid, 'assistant/message', { message: { content: [{ type: 'text', text: 'restarted answer' }] } })
+  await r.rt.imWhenIdle()
+  assert.ok(r.fake.sent.some(item => item.chat.key === 'dm-u1' && item.text.includes('restarted answer')))
+  assert.equal(r.agentOf('a').followed, undefined)
+})
+
+test('WeCom group source cards reject another sender without rotating the original source', async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  const conn = await wecomConnection(s, { sessionMode: 'new' })
+  await gm(s, 'u1', 'register')
+  await s.rt.imEndpoint('im-chat', { id: conn.id, chatKey: 'g1', target: { botId: 'a' } })
+  await gm(s, 'u1', 'ask', { messageId: 'g1' })
+  const sid = s.prompts.at(-1).sessionId
+  s.imTurn(sid)
+  await s.rt.teamTools.find(tool => tool.name === 'ask_user').execute({ question: 'Choose', options: [{ label: 'A' }, { label: 'B' }] }, { agent: { id: sid }, concludeTurn() {} })
+  await s.rt.imWhenIdle()
+  const card = s.rt.state.questions[sid]
+  await s.fake.handlers.onAction({ chat: { key: 'g1', kind: 'group' }, sender: { id: 'u2' }, data: `q:${card.id}:0` })
+  assert.ok(s.rt.state.questions[sid])
+  assert.equal(s.agentOf(sid).followed, undefined)
+  await s.fake.handlers.onAction({ chat: { key: 'g1', kind: 'group' }, sender: { id: 'u1' }, data: `q:${card.id}:0` })
+  assert.equal(s.rt.state.questions[sid], undefined)
+  assert.equal(s.agentOf(sid).followed, 1)
+  assert.equal(s.rt.state.bots.a.sessionId, 'a')
+})
+
+
+test('WeCom failed exact-session flush keeps its reservation retryable and never advances the idle clock', async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  const conn = await wecomConnection(s, { sessionMode: 'new' })
+  const flushed = []
+  let durable = false
+  s.ctx.sessions.flush = async session => { flushed.push(session.id); return durable }
+  await dm(s, 'u1', 'flush barrier', { messageId: 'barrier', receivedAt: 123 })
+  const sid = s.prompts.at(-1).sessionId
+  assert.deepEqual(conn.imConversations, {})
+  assert.equal(Object.values(conn.imAdmissions)[0].phase, 'session-ready')
+  assert.ok(flushed.every(id => id === sid))
+  durable = true
+  await dm(s, 'u1', 'flush barrier', { messageId: 'barrier', receivedAt: 9999 })
+  assert.equal(s.rt.state.bots.a.tasks.length, 1)
+  assert.equal(Object.values(conn.imAdmissions)[0].phase, 'admitted')
+  assert.equal(Object.values(conn.imConversations)[0].lastBusinessReceivedAt, 123)
+  assert.equal(Object.values(conn.imConversations)[0].taskId, s.rt.state.bots.a.tasks[0].id)
+})
+
+
+test('WeCom restart numeric redelivery cannot answer a newer card after seen and journal eviction', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'dsb-wecom-numeric-'))
+  let active
+  t.after(async () => { await active?.close(); rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }) })
+  const s = active = await start({ platform: 'wecom', home, seed: TEAM() })
+  const conn = await wecomConnection(s, { sessionMode: 'new' })
+  await dm(s, 'u1', '1', { messageId: 'old-number', receivedAt: 1 })
+  const oldSid = s.prompts.at(-1).sessionId
+  const requestId = s.prompts.at(-1).requestId
+  await dm(s, 'u1', 'new work', { messageId: 'new-card', receivedAt: 2 })
+  const sid = s.prompts.at(-1).sessionId
+  s.imTurn(sid)
+  await s.rt.teamTools.find(tool => tool.name === 'ask_user').execute({ question: 'Choose', options: [{ label: 'A' }, { label: 'B' }] }, { agent: { id: sid }, concludeTurn() {} })
+  await s.rt.imWhenIdle()
+  conn.seenInbound = []
+  delete conn.imAdmissions[requestId]
+  await s.rt.save({ required: true })
+  await s.close()
+  const r = active = await start({ platform: 'wecom', home })
+  await waitFor(() => r.fake.handlers !== null)
+  r.ctx.sessions.get = id => id === oldSid ? undefined : r.agentOf(id).session
+  r.ctx.sessions.flush = async () => true
+  const evidenceReads = []
+  r.rt.readSessionEvidence = async id => { evidenceReads.push(id); return { status: 'ok', events: id === oldSid ? [{ type: 'user/message', data: { source: { kind: 'user', rpcId: requestId } } }] : [] } }
+  const followedBefore = r.agentOf(sid).followed
+  await dm(r, 'u1', '1', { messageId: 'old-number', receivedAt: 9999 })
+  assert.ok(r.rt.state.questions[sid])
+  assert.ok(evidenceReads.includes(oldSid))
+  assert.equal(r.agentOf(sid).followed, followedBefore)
+  assert.equal(r.prompts.length, 0)
+})
+
+for (const sessionMode of ['new', 'reuse']) test(`WeCom ${sessionMode} keeps real inbox admissions on its dedicated IM task`, async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  const originalGet = s.ctx.get
+  s.ctx.get = name => name === 'agents' ? s.agents : originalGet(name)
+  const flushed = new Map()
+  s.ctx.sessionController.prompt = async request => {
+    s.prompts.push(request)
+    const agent = s.agentOf(request.sessionId)
+    const events = agent.session.events ??= []
+    agent.session.snapshotEvents = () => [...events]
+    agent.status = 'idle'
+    agent.inbox.locate = id => {
+      const index = agent.inbox.nextTurn.findIndex(item => item.id === id)
+      return index < 0 ? undefined : { target: 'next-turn', index }
+    }
+    agent.inbox.remove = id => {
+      const index = agent.inbox.nextTurn.findIndex(item => item.id === id)
+      if (index < 0) return false
+      agent.inbox.nextTurn.splice(index, 1)
+      events.push({ type: 'agent/inbox/spliced', seq: events.length + 1, data: { target: 'next-turn', start: index, removedCount: 1, inserted: [] } })
+      return true
+    }
+    const message = { id: request.requestId, role: 'user', content: request.content, source: { kind: 'user', rpcId: request.requestId } }
+    const start = agent.inbox.nextTurn.length
+    agent.inbox.nextTurn.push(message)
+    const data = { target: 'next-turn', start, removedCount: 0, inserted: [message] }
+    events.push({ type: 'agent/inbox/spliced', seq: events.length + 1, data })
+    s.emitEvent(request.sessionId, 'agent/inbox/spliced', data)
+    // DSH publishes this hook after releasing Session.append's reentrancy guard.
+    for (const listener of s.ctx.listeners.get('agent/inbox/inserted') ?? []) listener({ agent, message })
+    return { ok: true }
+  }
+  const conn = await wecomConnection(s, { sessionMode })
+  s.ctx.sessions.get = id => s.agents.get(id)?.session
+  s.ctx.sessions.flush = async session => { flushed.set(session.id, session.snapshotEvents?.() ?? []); return true }
+  for (const [messageId, receivedAt] of [['hook-1', 100], ['hook-2', 200]]) {
+    await dm(s, 'u1', 'business input', { messageId, receivedAt })
+    const request = s.prompts.at(-1)
+    const agent = s.agentOf(request.sessionId)
+    assert.notEqual(request.sessionId, 'a')
+    assert.ok(agent.inbox.nextTurn.some(message => message.source.rpcId === request.requestId), 'the real inserted hook must leave the IM input in its task inbox')
+    assert.ok(flushed.get(request.sessionId)?.some(event => event.data?.inserted?.some(message => message.source.rpcId === request.requestId)))
+    assert.equal(conn.imAdmissions[request.requestId].phase, 'admitted', 'the actual receiving IM session confirms durable admission')
+    assert.equal(Object.values(conn.imConversations)[0].lastBusinessReceivedAt, receivedAt)
+    assert.equal((s.rt.state.pendingHandoffInputs ?? []).length, 0, 'IM admissions must not create foreground transfers')
+    assert.equal(s.agentOf('a').followed, undefined)
+    assert.equal(s.rt.state.bots.a.sessionId, 'a')
+  }
+  const ids = new Set(s.prompts.map(request => request.sessionId))
+  assert.equal(ids.size, sessionMode === 'new' ? 2 : 1)
+})
+
+for (const signal of ['agent/inbox/inserted', 'user/message']) test(`WeCom delayed native ${signal} durably commits its original admission without redelivery`, async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  const conn = await wecomConnection(s, { sessionMode: 'idle', idleMinutes: 30 })
+  let persisted = false
+  s.ctx.sessions.flush = async () => persisted
+  await dm(s, 'u1', 'delayed native admission', { messageId: `delayed-${signal}`, receivedAt: 1234 })
+  const request = s.prompts.at(-1)
+  const sid = request.sessionId
+  assert.equal(conn.imAdmissions[request.requestId].phase, 'session-ready')
+  assert.deepEqual(conn.imConversations, {})
+  const message = { id: 'native-message', role: 'user', source: { kind: 'user', rpcId: request.requestId }, content: request.content }
+  // The native loop writes the inbox/message after prompt() already acknowledged it.
+  persisted = true
+  s.emitEvent(sid, 'turn/start', { turn: 1 })
+  if (signal === 'agent/inbox/inserted') {
+    const agent = s.agentOf(sid)
+    agent.inbox.nextTurn.push(message)
+    for (const listener of s.ctx.listeners.get('agent/inbox/inserted') ?? []) listener({ agent, message })
+  } else s.emitEvent(sid, 'user/message', message)
+  await s.rt.imWhenIdle()
+  assert.equal(conn.imAdmissions[request.requestId].phase, 'admitted')
+  assert.deepEqual(Object.values(conn.imConversations), [{ taskId: s.rt.taskBySession(sid).task.id, lastBusinessReceivedAt: 1234 }])
+  s.emitEvent(sid, 'user/message', message)
+  s.emitEvent(sid, 'assistant/message', { message: { content: [{ type: 'text', text: 'delayed native result' }] } })
+  s.emitEvent(sid, 'turn/end', { turn: 1, reason: { kind: 'completed' } })
+  await s.rt.imWhenIdle()
+  assert.ok(s.fake.sent.some(item => item.text === 'delayed native result'))
+  await dm(s, 'u1', 'reuse after the first native completion', { messageId: 'next-after-delayed', receivedAt: 1235 })
+  assert.equal(s.prompts.at(-1).sessionId, sid)
+})
+
+test('WeCom native admission retries a failed required journal save on the next same-request event', async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  const conn = await wecomConnection(s, { sessionMode: 'idle', idleMinutes: 30 })
+  let persisted = false
+  s.ctx.sessions.flush = async () => persisted
+  await dm(s, 'u1', 'save retry', { messageId: 'save-retry', receivedAt: 4321 })
+  const request = s.prompts.at(-1)
+  const sid = request.sessionId
+  assert.equal(conn.imAdmissions[request.requestId].phase, 'session-ready')
+  const save = s.rt.save
+  let attempts = 0
+  let saved = 0
+  s.rt.save = async options => {
+    if (options?.required && conn.imAdmissions[request.requestId].phase === 'admitted') {
+      attempts++
+      if (attempts === 1) throw new Error('mock required admission save failed')
+      const result = await save(options)
+      saved++
+      return result
+    }
+    return save(options)
+  }
+  const agent = s.agentOf(sid)
+  const message = { id: 'native-save-retry', role: 'user', source: { kind: 'user', rpcId: request.requestId }, content: request.content }
+  persisted = true
+  agent.inbox.nextTurn.push(message)
+  for (const listener of s.ctx.listeners.get('agent/inbox/inserted') ?? []) listener({ agent, message })
+  await s.rt.imWhenIdle()
+  assert.equal(attempts, 1)
+  assert.equal(saved, 0)
+  s.emitEvent(sid, 'user/message', message)
+  await s.rt.imWhenIdle()
+  assert.equal(attempts, 2)
+  assert.equal(saved, 1, 'the next native event retries the required save even after in-memory admission')
+  assert.equal(conn.imAdmissions[request.requestId].phase, 'admitted')
+  assert.equal(Object.values(conn.imConversations)[0].lastBusinessReceivedAt, 4321)
+  assert.equal(s.prompts.length, 1, 'retrying persistence does not resubmit the business prompt')
+})
+
+test('WeCom dedicated task saved origin never forwards a fresh Web, API or unknown IM turn', async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  await wecomConnection(s, { sessionMode: 'reuse' })
+  await dm(s, 'u1', 'first', { messageId: 'privacy' })
+  const request = s.prompts.at(-1)
+  const sid = request.sessionId
+  for (const source of [
+    { kind: 'user' },
+    { kind: 'user', rpcId: 'api:private' },
+    { kind: 'user', rpcId: 'im:wecom:unknown' },
+    { kind: 'ds-bot-own-memory', rpcId: 'api:private' },
+    { kind: 'ds-bot-time-context', rpcId: 'im:wecom:unknown' },
+    { kind: 'ds-bot-untrusted-context' },
+  ]) {
+    const before = s.fake.sent.length
+    s.emitEvent(sid, 'turn/start', { turn: 88 })
+    s.emitEvent(sid, 'user/message', { source: { kind: 'ds-bot-own-memory' }, content: [{ type: 'text', text: 'trusted memory context' }] })
+    assert.ok(s.rt.captureImOrigin(sid), 'trusted native context alone preserves the dedicated source')
+    s.emitEvent(sid, 'user/message', { source, content: [{ type: 'text', text: 'private' }] })
+    s.emitEvent(sid, 'user/message', { source: { kind: 'ds-bot-time-context' }, content: [{ type: 'text', text: 'trusted time context' }] })
+    s.emitEvent(sid, 'user/message', { source: { kind: 'user', rpcId: request.requestId }, content: request.content })
+    s.emitEvent(sid, 'user/message', { source: { kind: 'ds-bot-own-memory' }, content: [{ type: 'text', text: 'trusted memory context' }] })
+    s.emitEvent(sid, 'assistant/message', { message: { content: [{ type: 'text', text: 'private answer' }] } })
+    await s.rt.imWhenIdle()
+    assert.equal(s.fake.sent.length, before)
+    assert.equal(s.rt.captureImOrigin(sid), undefined)
+    s.emitEvent(sid, 'turn/end', { reason: 'complete' })
+  }
+})
+
+for (const platform of Object.keys(FIELDS)) for (const sessionMode of ['reuse', 'new', 'idle']) test(`${platform} applies Bot admission and ${sessionMode} session policy`, async t => {
+  const s = await start({ platform }); t.after(s.stop)
+  s.ctx.sessions.get = id => s.agentOf(id).session
+  s.ctx.sessions.flush = async () => true
+  await setImPolicy(s, 'a', { autoApprove: true, sessionMode, idleMinutes: 1 })
+  const view = await add(s)
+  const conn = s.rt.state.im.connections[view.id]
+  await dm(s, 'u1', 'request access')
+  await s.rt.imAutoApprove()
+  assert.ok(conn.paired.some(account => account.id === 'u1'))
+  await dm(s, 'u1', 'first', { messageId: 'shared-first', receivedAt: 1000 })
+  const first = s.prompts.at(-1).sessionId
+  assert.notEqual(first, 'a')
+  await dm(s, 'u1', 'second', { messageId: 'shared-second', receivedAt: 2000 })
+  const second = s.prompts.at(-1).sessionId
+  if (sessionMode === 'new') assert.notEqual(second, first)
+  else assert.equal(second, first)
+  await dm(s, 'u1', 'later', { messageId: 'shared-later', receivedAt: 62001 })
+  const later = s.prompts.at(-1).sessionId
+  if (sessionMode === 'reuse') assert.equal(later, first)
+  else assert.notEqual(later, second)
+  assert.equal(s.rt.state.bots.a.sessionId, 'a')
 })

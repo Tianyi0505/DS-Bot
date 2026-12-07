@@ -14,9 +14,10 @@ import { BotCapabilitiesCard } from './capability-settings.js'
 import { BotComputerCard } from './computer.js'
 import { AvatarLibraryPanel, avatarImage } from './avatar-library.js'
 import { useMemoryCount } from './memory-panel.js'
-import { SPRING_SHAPE, SPRING_TAP, spring, useGlide, useLinger } from './motion.js'
+import { SPRING_SHAPE, SPRING_TAP, spring, useGlide, useLinger, Segmented } from './motion.js'
 import { ChatBackgroundSection } from './appearance-page.js'
-import { t } from './i18n.js'
+import { hostText, t } from './i18n.js'
+import { IM_POLICY_DEFAULTS } from '../shared/im-policy.js'
 import { ESCAPE_PRIORITY, useEscape } from './overlay-hooks.js'
 import { ApprovalSettings } from './approval-settings.js'
 import { BotConnectors } from './bot-connectors.js'
@@ -29,6 +30,75 @@ const capitalize = word => word[0].toUpperCase() + word.slice(1)
 // One labelled card row with its control on the right, or below when `stack`.
 export function Row({ label, hint, stack = false, children }) {
   return h(SettingRow, { label, hint, stack, asLabel: true }, children)
+}
+
+const validIdleMinutes = text => String(text).trim() !== '' && Number.isInteger(Number(text)) && Number(text) >= 1 && Number(text) <= 1440
+
+export function IncomingMessagesCard({ bot, actions, readOnly = false }) {
+  const saved = bot.imPolicy ?? IM_POLICY_DEFAULTS
+  const review = saved.migrationReview
+  const [draft, setDraft] = useState(null)
+  const [minutes, setMinutes] = useState(String(saved.idleMinutes))
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState(null)
+  const saving = useRef(false)
+  useEffect(() => {
+    setDraft(null)
+    setMinutes(String(saved.idleMinutes))
+    setError(null)
+  }, [bot.id, saved.autoApprove, saved.sessionMode, saved.idleMinutes, review])
+  const value = review ? draft ?? IM_POLICY_DEFAULTS : saved
+  const disabled = readOnly || pending
+  const invalidMinutes = !validIdleMinutes(minutes)
+  const save = (next) => {
+    if (readOnly || saving.current || !validIdleMinutes(next.idleMinutes)) return
+    saving.current = true
+    setPending(true)
+    setError(null)
+    const imPolicy = { autoApprove: next.autoApprove, sessionMode: next.sessionMode, idleMinutes: Number(next.idleMinutes) }
+    void Promise.resolve().then(() => actions.updateBot(bot.id, { imPolicy }))
+      .catch(failure => setError(failure?.message ?? String(failure)))
+      .finally(() => { saving.current = false; setPending(false) })
+  }
+  const change = (patch) => {
+    if (disabled || saving.current) return
+    const next = { autoApprove: value.autoApprove, sessionMode: value.sessionMode, idleMinutes: value.idleMinutes, ...patch }
+    if (review) setDraft(next)
+    else if (!invalidMinutes) save({ ...next, idleMinutes: Number(minutes) })
+  }
+  const commitMinutes = () => {
+    if (!review && !invalidMinutes && Number(minutes) !== saved.idleMinutes) save({ ...value, idleMinutes: Number(minutes) })
+  }
+  return h(Card, { title: t('Incoming messages') },
+    h('div', { className: 'bt-set-row bt-bs-stack' },
+      h('span', { className: 'bt-set-hint' }, t("Applies to all IM connections for this Bot; does not approve tool calls.")),
+      bot.imPolicy === undefined ? h('span', { className: 'bt-set-hint' }, t('Existing routing stays unchanged until you save these settings.')) : null,
+      review ? h('span', { className: 'bt-policy-review', role: 'alert' }, review === 'conflict'
+        ? t('Previous connection settings conflict. Safe settings are active. Review and apply your choices.')
+        : t('Previous settings were invalid. Safe settings are active. Review and apply your choices.')) : null),
+    h(SwitchRow, {
+      label: t('Automatically allow accounts'),
+      hint: t('Every second, automatically allow new accounts. Anyone who can contact this bot can access it.'),
+      on: value.autoApprove, disabled, onChange: autoApprove => change({ autoApprove }),
+    }),
+    h(Row, { label: t('Session mode'), hint: t('For regular messages only. Card replies stay with their original task.'), stack: true },
+      h(Segmented, { label: t('Session mode'), value: value.sessionMode },
+        [['reuse', 'Reuse session'], ['new', 'Always new'], ['idle', 'After inactivity']].map(([id, label]) => h('button', {
+          key: id, type: 'button', 'aria-label': t(label), 'aria-pressed': value.sessionMode === id, disabled, onClick: () => change({ sessionMode: id }),
+        }, t(label))))),
+    value.sessionMode === 'idle' ? h(Row, { label: t('Inactivity (minutes)'), hint: invalidMinutes ? t('Enter a whole number from 1 to 1440.') : t('Start a new session only after more than this many minutes without a regular message.') },
+      h('input', {
+        className: 'bt-bs-input', type: 'number', min: 1, max: 1440, step: 1, 'aria-label': t('Inactivity (minutes)'), 'aria-invalid': invalidMinutes || undefined,
+        disabled, value: minutes, onChange: event => { if (!disabled && !saving.current) setMinutes(event.target.value) }, onBlur: commitMinutes,
+        onKeyDown: (event) => {
+          if (event.key === 'Enter' && !event.nativeEvent?.isComposing && event.keyCode !== 229) { event.preventDefault(); event.currentTarget.blur() }
+        },
+      })) : null,
+    error ? h('div', { className: 'bt-set-row bt-policy-error', role: 'alert' }, hostText(error)) : null,
+    review ? h('div', { className: 'bt-set-row' }, h('button', {
+      type: 'button', className: 'bt-send bt-soft-sm', disabled: disabled || invalidMinutes,
+      onClick: () => save({ ...value, idleMinutes: Number(minutes) }),
+    }, t('Apply settings'))) : null)
 }
 
 function modelHint(bot, roster) {
@@ -233,6 +303,7 @@ export function BotSettingsForm({ bot, roster, actions, run }) {
         onChange: patch => save(patch),
       })),
     h(ApprovalSettings, { target: bot, roster, Card }),
+    h(IncomingMessagesCard, { key: bot.id, bot, actions, readOnly }),
     h(Card, { title: t('Privacy') },
       h(SwitchRow, {
         label: t('Private'),
@@ -286,6 +357,8 @@ export const BOT_SETTINGS_CSS = `
 .bt-bs-sub{font-size:13px;line-height:18px;color:var(--bt-ink-2)}
 .bt-bs .bt-avedit{left:-4px;transform:none;width:min(304px,100cqi,calc(100vw - 32px))}
 .bt-bs-row{min-height:48px}
+.bt-policy-review{font-size:12px;line-height:16px;color:var(--bt-warn)}
+.bt-policy-error{font-size:12px;line-height:16px;color:var(--bt-danger)}
 label.bt-bs-row{cursor:text}
 .bt-bs-row>.bt-set-copy{flex:1 1 auto;min-width:0}
 .bt-bs-label{font-size:13px;line-height:18px;font-weight:500}

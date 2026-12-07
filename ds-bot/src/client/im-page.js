@@ -151,9 +151,9 @@ function TargetMenu({ value, roster, rooms = false, label, onPick, disabled = fa
         !canUnbind && visibleBots.length + visibleRooms.length === 0 ? h('div', { className: 'bt-model-none', role: 'status' }, t('No matches')) : null)), document.body) : null)
 }
 
-function Row({ label, children, className }) {
+function Row({ label, hint, children, className }) {
   return h('div', { className: className ? `bt-set-row ${className}` : 'bt-set-row' },
-    h('span', { className: 'bt-set-copy' }, label),
+    h('span', { className: 'bt-set-copy' }, label, hint ? h('span', { className: 'bt-set-hint' }, hint) : null),
     h('span', { className: 'bt-set-control bt-im-control' }, children))
 }
 
@@ -238,8 +238,9 @@ function AddView({ platform, roster, actions, onBack }) {
   const missing = shown.fields.some(field => !field.options && String(fields[field.key] ?? '').trim() === '')
   const add = () => {
     if (busy || botId === '' || missing) return
+    const payload = { platform, botId, fields }
     setBusy(true); setError(null)
-    void Promise.resolve(actions.imAdd({ platform, botId, fields }))
+    void Promise.resolve(actions.imAdd(payload))
       .then(() => onBack())
       .catch(failure => setError(failure?.message ?? String(failure)))
       .finally(() => setBusy(false))
@@ -249,18 +250,18 @@ function AddView({ platform, roster, actions, onBack }) {
       const value = fields[field.key] ?? field.options[0][0]
       return h(Row, { key: field.key, label: t(field.label) },
         h(Segmented, { label: t(field.label), value },
-          field.options.map(([id, label]) => h('button', { key: id, type: 'button', 'aria-pressed': value === id, onClick: () => set(field.key, id) }, t(label)))))
+          field.options.map(([id, label]) => h('button', { key: id, type: 'button', 'aria-pressed': value === id, disabled: busy, onClick: () => set(field.key, id) }, t(label)))))
     }
     const label = t(field.label)
     return h(Row, { key: field.key, label, className: 'bt-im-field' },
       field.secret
-        ? h('span', { className: 'bt-q-field bt-secret-field bt-im-secret' }, h(MaskedInput, { value: fields[field.key] ?? '', onChange: value => set(field.key, value), onEnter: add, label: field.hint ? `${field.hint}…` : label }))
-        : h('input', { className: 'bt-input', 'aria-label': label, placeholder: label, spellCheck: false, autoComplete: 'off', value: fields[field.key] ?? '', onChange: event => set(field.key, event.target.value), onKeyDown: (event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) add() } }))
+        ? h('span', { className: 'bt-q-field bt-secret-field bt-im-secret' }, h(MaskedInput, { value: fields[field.key] ?? '', disabled: busy, onChange: value => set(field.key, value), onEnter: add, label: field.hint ? `${field.hint}…` : label }))
+        : h('input', { className: 'bt-input', disabled: busy, 'aria-label': label, placeholder: label, spellCheck: false, autoComplete: 'off', value: fields[field.key] ?? '', onChange: event => set(field.key, event.target.value), onKeyDown: (event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) add() } }))
   }
   return h(Subview, { title: t(shown.name), onBack },
     h('div', { className: 'bt-im-hero' }, h(ImMark, { id: platform, size: 44 }), h(Guide, { platform, domain: fields.domain })),
     h('div', { className: 'bt-set-card bt-im-form' },
-      h(Row, { label: t('Talks to') }, h(TargetMenu, { value: botId ? { botId } : null, roster, label: t('Talks to'), onPick: next => next?.botId && setBotId(next.botId) })),
+      h(Row, { label: t('Talks to') }, h(TargetMenu, { value: botId ? { botId } : null, roster, label: t('Talks to'), disabled: busy, onPick: next => next?.botId && setBotId(next.botId) })),
       shown.login === 'qr' ? null : shown.fields.map(fieldRow),
       shown.login === 'qr' ? h('div', { className: 'bt-im-qr-row' }, h(QrLogin, { actions, platform, botId, onDone: onBack })) : null,
       shown.login === 'qr' ? null : h('div', { className: 'bt-im-foot' },
@@ -322,7 +323,9 @@ function DetailView({ conn, status, roster, actions, onBack }) {
         h('span', { className: 'bt-set-control' },
           state === 'error' ? h('button', { type: 'button', className: 'bt-soft bt-soft-sm', disabled: busy || readOnly, onClick: () => run(actions.imRetry(conn.id)) }, t('Try again')) : null,
           h(Switch, { on: conn.enabled, label: t('Enabled'), disabled: busy || readOnly, onChange: on => run(actions.imUpdate(conn.id, { enabled: on })) }))),
-      h(Row, { label: t('Talks to') }, h(TargetMenu, { value: conn.botId ? { botId: conn.botId } : null, roster, label: t('Talks to'), disabled: busy || readOnly, onPick: next => next?.botId && run(actions.imUpdate(conn.id, { botId: next.botId })) }))),
+      h(Row, { label: t('Talks to') }, h(TargetMenu, { value: conn.botId ? { botId: conn.botId } : null, roster, label: t('Talks to'), disabled: busy || readOnly, onPick: next => next?.botId && run(actions.imUpdate(conn.id, { botId: next.botId })) })),
+      conn.botId && typeof actions.openSettings === 'function' ? h(Row, { label: t('Incoming messages') },
+        h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => actions.openSettings('bots', conn.botId) }, t('Edit Bot'))) : null),
     conn.requests.length > 0 ? h('section', { className: 'bt-set-section' },
       h('h3', null, t('Waiting for approval')),
       h('div', { className: 'bt-set-card bt-im-attn' }, h(Requests, { conn, run, busy, actions, readOnly }))) : null,

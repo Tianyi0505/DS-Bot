@@ -13,7 +13,7 @@
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { HISTORY_TIMEOUT_MS, SOURCE_KIND } from './constants.js'
-import { threadCurrentOfPart, threadOfPart } from './threads.js'
+import { isActiveTask, threadCurrentOfPart, threadOfPart } from './threads.js'
 
 const TERMINAL_TASK_STATUSES = new Set(['done', 'completed', 'cancelled', 'failed', 'interrupted', 'stopped'])
 const MAX_INSPECTED_SESSIONS = 128
@@ -433,6 +433,11 @@ export function install(rt) {
     const addBotCandidates = (bot) => {
       if (bot === undefined) return
       addCandidate(rt.chatOf(bot.id), false)
+      for (const task of bot.tasks ?? []) {
+        if (task.origin !== 'im') continue
+        for (const sid of ownedTaskSessionIds(task)) addCandidate(sid, false)
+      }
+
       for (const seg of [...(bot.segments ?? [])].reverse().slice(0, 6)) {
         addCandidate(seg?.sessionId, true)
       }
@@ -589,6 +594,65 @@ export function install(rt) {
     return undefined
   }
 
+  // An IM conversation is a live part of the Bot, not a retired background task:
+  // `im/conversations.js` opens one task per IM scope and keeps writing to it long
+  // after the opening turn, so retirement must never archive it while a pointer or
+  // an open card still refers to it.
+  const isPinnedImTask = taskId => rt.isPinnedImTask?.(taskId) === true
+  const reopenImTask = async (taskId) => {
+    const found = taskById(taskId)
+    if (found?.task.origin !== 'im') throw Object.assign(new Error('IM task no longer exists'), { code: 'bot/stale' })
+    const { task } = found
+    if (!isActiveTask(task) && task.status !== 'completed') throw Object.assign(new Error('IM task cannot be resumed'), { code: 'bot/stale' })
+    if (task.status === 'completed') {
+      task.status = 'running'
+      delete task.endedAt
+      delete task.error
+      task.updatedAt = Date.now()
+      await rt.save({ required: true })
+    }
+    return task.sessionId
+  }
+
+  // An IM conversation settles on its own turn boundaries: the task is the chat's
+  // live part, so a finished turn completes it (or parks it while a card or an
+  // approval is still open) instead of leaving it `running` forever.
+  const settleImTaskTurn = (bot, task, reason) => {
+    if (task.origin !== 'im' || !isActiveTask(task)) return
+    const kind = reason?.kind
+    if (kind === 'aborted' && reason?.reason?.kind === 'disposed') return
+    if (kind === 'aborted') {
+      task.status = 'stopped'
+      task.error = reason?.reason?.reason ?? reason?.reason?.kind ?? 'cancelled'
+      task.endedAt = Date.now()
+      task.updatedAt = task.endedAt
+      return
+    }
+    if (kind === 'error') {
+      task.status = 'failed'
+      task.error = reason?.error?.message ?? 'model call failed'
+      task.endedAt = Date.now()
+      task.updatedAt = task.endedAt
+      return
+    }
+    const sessionId = task.sessionId
+    if (rt.isSwitchingPart?.(sessionId) || rt.live?.get(sessionId)?.switched === true) return
+    if (state.questions?.[sessionId] !== undefined || state.views?.[sessionId] !== undefined) {
+      task.status = 'waiting_work'
+      task.updatedAt = Date.now()
+      return
+    }
+    if (rt.waitsForApproval?.(sessionId) === true) {
+      task.status = 'waiting_approval'
+      task.updatedAt = Date.now()
+      return
+    }
+    if ((rt.runningJobs?.(sessionId)?.length ?? 0) > 0) return
+    task.status = 'completed'
+    task.endedAt = Date.now()
+    task.updatedAt = task.endedAt
+  }
+
   const taskBySession = (sessionId) => {
     if (typeof sessionId !== 'string' || sessionId === '') return undefined
     for (const bot of Object.values(state.bots ?? {})) {
@@ -618,6 +682,17 @@ export function install(rt) {
       for (const sid of taskSessionIds(task)) forgetTaskSession(sid)
     }
   }
+
+  ctx.on?.('session/event', (session, event) => {
+    if (event?.type !== 'turn/end') return
+    const found = taskBySession(session?.id)
+    if (found === undefined) return
+    settleImTaskTurn(found.bot, found.task, event.data?.reason)
+  })
+
+  ctx.on?.('agent/disposed', ({ agent } = {}) => {
+    if (agent?.id !== undefined) forgetTaskSession(agent.id)
+  })
 
   // Keep send-admission RPC tracking and group-relay discard hooks alive after retiring L3/L4.
   ctx.on?.('agent/inbox/inserted', ({ agent, message } = {}) => {
@@ -710,7 +785,8 @@ export function install(rt) {
   // no longer have any UI entry after #2808, so every settled legacy task session
   // migrates its schedules back to the Bot/room chat and archives cleanly.
   const unarchivedSettledHandoffIds = (task) => {
-    if (!task || !TERMINAL_TASK_STATUSES.has(task.status)) return []
+    if (!task || TERMINAL_TASK_STATUSES.has(task.status) === false) return []
+    if (task.origin === 'im' && isPinnedImTask(task.id)) return []
     return ownedTaskSessionIds(task).filter(id => !hasLiveSessionOwner(id) && !isInherited(id) && !sessionAlreadyArchived(id))
   }
   const retirementTarget = ({ botId, roomId }) => {
@@ -744,6 +820,7 @@ export function install(rt) {
     if (excess <= 0) return []
     const dropped = new Set()
     for (const task of settled.slice(0, excess)) {
+      if (isPinnedImTask(task.id)) continue
       const ids = taskSessionIds(task)
       if (ids.some(id => keepSessions.has(id) || sessionBusy(id))) continue
       state.retiredTasks = [...retiredTasks(), { botId: bot.id, roomId: task.roomId, sessionIds: ownedTaskSessionIds(task), reportFile: task.reportFile }]
@@ -933,6 +1010,9 @@ export function install(rt) {
         const owned = ownedTaskSessionIds(task).filter(sid => !liveNonTaskSessions.has(sid) && !isInherited(sid))
         for (const sid of owned) legacyTaskSessionIds.add(sid)
         if (!task || TERMINAL_TASK_STATUSES.has(task.status)) continue
+        // Dedicated IM conversations are live conversations of the Bot, not the
+        // retired per-Bot background tasks this migration exists for.
+        if (task.origin === 'im') continue
         task.status = 'stopped'
         task.retired = true
         task.finishedAt ??= now
@@ -1055,6 +1135,7 @@ export function install(rt) {
   }
 
   Object.assign(rt, {
+    reopenImTask,
     startTask: async () => { throw retiredError() },
     canMoveForeground: () => false,
     canBackgroundView: () => ({}),
@@ -1077,7 +1158,22 @@ export function install(rt) {
     handoffForeground: async () => { throw retiredError('Moving a live turn to a background task has been retired. Queue your message or delegate to another Bot.') },
     moveForegroundToBackground: async () => { throw retiredError('Moving a live turn to a background task has been retired. Queue your message or delegate to another Bot.') },
     spawnBotHandoffTask: async () => { throw retiredError() },
-    stopTask: async () => false,
+    stopTask: async (botId, taskId, reason = 'stopped') => {
+      const found = taskById(taskId)
+      if (found?.task.origin !== 'im' || found.bot.id !== botId) return false
+      const { task } = found
+      const sessionId = task.sessionId
+      const turnRunning = rt.live?.get?.(sessionId)?.turn !== undefined
+      const jobs = rt.runningJobs?.(sessionId) ?? []
+      if (!turnRunning && jobs.length === 0) return false
+      rt.cancelApprovals?.(sessionId)
+      const jobsApi = ctx.get?.('jobs')
+      for (const job of jobs) {
+        try { jobsApi?.kill(job.id, sessionId, reason) } catch { /* already ended */ }
+      }
+      ctx.get('agents')?.get(sessionId)?.cancel({ kind: 'user' })
+      return true
+    },
     stopAllTasksOfBot: async () => {},
     hasRoomTasks: () => false,
     activeRoomTasks: () => [],

@@ -86,6 +86,27 @@ test('dsBotRoster exposes only the current own-chat Session lookup by stable Bot
   assert.equal(roster.botOf('coder'), undefined)
 })
 
+test('IM policy migration persists reviews, strips every legacy connection and preserves durable state', async t => {
+  const durable = { requests: [{ id: 'u' }], paired: [{ id: 'p' }], imAdmissions: { receipt: { phase: 'reserved' } }, imConversations: { scope: { taskId: 'task' } } }
+  const { rt, statePath, dispose } = runtime(t, { version: 1, bots: { a: {}, b: {}, legacy: {} }, im: { connections: {
+    one: { platform: 'wecom', botId: 'a', wecom: { autoApprove: true, sessionMode: 'idle' }, ...durable },
+    two: { platform: 'wecom', botId: 'b', wecom: {} }, three: { platform: 'wecom', botId: 'b' },
+    orphan: { platform: 'wecom', botId: 'gone', wecom: null }, other: { platform: 'telegram', wecom: {} },
+  } } })
+  await rt.load()
+  const saved = JSON.parse(fs.readFileSync(statePath, 'utf8'))
+  assert.deepEqual(saved.bots.a.imPolicy, { autoApprove: true, sessionMode: 'idle', idleMinutes: 30 })
+  assert.deepEqual(saved.bots.b.imPolicy, { autoApprove: false, sessionMode: 'reuse', idleMinutes: 30, migrationReview: 'conflict' })
+  assert.equal(Object.hasOwn(saved.bots.legacy, 'imPolicy'), false)
+  for (const conn of Object.values(saved.im.connections)) assert.equal(Object.hasOwn(conn, 'wecom'), false)
+  for (const [key, value] of Object.entries(durable)) assert.deepEqual(saved.im.connections.one[key], value)
+  await dispose()
+  const second = runtime(t, saved)
+  await second.rt.load()
+  assert.deepEqual(second.rt.state.bots.b.imPolicy, saved.bots.b.imPolicy)
+
+})
+
 test('legacy review switches migrate into the permission mode and keep the team model', async t => {
   const { rt, statePath } = runtime(t, { version: 1,
     bots: { b: { id: 'b', autoApprove: true, permission: 'danger-full-access' }, c: { id: 'c', autoApprove: false, permission: 'read-only' } },

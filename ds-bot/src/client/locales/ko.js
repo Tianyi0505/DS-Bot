@@ -46,7 +46,7 @@ export const KO = {
   'Session statistics': '세션 통계',
   'System prompt': '시스템 프롬프트',
   "Incoming messages": "수신 메시지",
-  "Currently WeCom only. Shared by this Bot's connections; does not approve tool calls.": "현재 WeCom에만 적용됩니다. 이 Bot의 연결들이 설정을 공유하며 도구 호출을 승인하지는 않습니다.",
+  "Applies to all IM connections for this Bot; does not approve tool calls.": "이 Bot의 모든 IM 연결에 적용되며 도구 호출을 승인하지는 않습니다.",
   "Existing routing stays unchanged until you save these settings.": "이 설정을 저장하기 전까지 기존 메시지 라우팅은 변경되지 않습니다.",
   "Previous connection settings conflict. Safe settings are active. Review and apply your choices.": "이전 연결 설정이 충돌합니다. 안전한 설정이 적용 중입니다. 원하는 설정을 검토하고 적용하세요.",
   "Previous settings were invalid. Safe settings are active. Review and apply your choices.": "이전 설정이 유효하지 않았습니다. 안전한 설정이 적용 중입니다. 원하는 설정을 검토하고 적용하세요.",

@@ -166,7 +166,7 @@ const enterMinutes = (ui, composing = false, keyCode = 13) => {
   return { blurred, prevented }
 }
 
-const scopeHint = "Currently WeCom only. Shared by this Bot's connections; does not approve tool calls."
+const scopeHint = "Applies to all IM connections for this Bot; does not approve tool calls."
 const legacyHint = 'Existing routing stays unchanged until you save these settings.'
 const conflictHint = 'Previous connection settings conflict. Safe settings are active. Review and apply your choices.'
 const invalidHint = 'Previous settings were invalid. Safe settings are active. Review and apply your choices.'
@@ -366,7 +366,7 @@ test('connection details expose no policy writer and reuse existing Bot navigati
     assertNoPolicy(ui)
     ui.click('Enabled')
     assert.deepEqual(updates, [['im-1', { enabled: false }]])
-    if (platform === 'wecom') {
+    {
       ui.click('Edit Bot')
       assert.deepEqual(navigations, [['bots', 'bot-1']])
     }

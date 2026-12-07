@@ -46,7 +46,7 @@ export const ES = {
   'Session statistics': 'Estadísticas de sesión',
   'System prompt': 'Prompt del sistema',
   "Incoming messages": "Mensajes entrantes",
-  "Currently WeCom only. Shared by this Bot's connections; does not approve tool calls.": "Actualmente solo WeCom. Todas las conexiones de este Bot comparten estos ajustes; no aprueban llamadas a herramientas.",
+  "Applies to all IM connections for this Bot; does not approve tool calls.": "Se aplica a todas las conexiones de mensajería de este Bot; no aprueba llamadas a herramientas.",
   "Existing routing stays unchanged until you save these settings.": "El enrutamiento actual no cambia hasta que guardes estos ajustes.",
   "Previous connection settings conflict. Safe settings are active. Review and apply your choices.": "Los ajustes anteriores de las conexiones entran en conflicto. Se usan ajustes seguros. Revisa y aplica tus opciones.",
   "Previous settings were invalid. Safe settings are active. Review and apply your choices.": "Los ajustes anteriores no eran válidos. Se usan ajustes seguros. Revisa y aplica tus opciones.",

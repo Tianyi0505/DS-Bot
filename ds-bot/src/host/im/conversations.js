@@ -15,7 +15,7 @@ export function imConversations(rt) {
     return run
   }
   const scopeOf = (conn, chatKey, senderId, binding, botId) => imConversationScope({ connId: conn.id, chatKey, senderId, binding }, botId)
-  const enabled = (conn, botId) => conn.platform === 'wecom' && rt.botOf(botId)?.imPolicy !== undefined
+  const enabled = (conn, botId) => rt.botOf(botId)?.imPolicy !== undefined
   const pinned = taskId => Object.values(rt.state.im?.connections ?? {}).some(conn =>
     Object.values(conn.imConversations ?? {}).some(pointer => pointer.taskId === taskId)
     || Object.values(conn.imAdmissions ?? {}).some(entry => entry.taskId === taskId && entry.phase !== 'admitted'))

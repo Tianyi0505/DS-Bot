@@ -6561,7 +6561,7 @@ test('Bot IM policy changes preserve pending request reservation and old durable
   assert.equal(s.prompts.length, before)
 })
 
-test('Bot IM actual legacy target stays foreground and rooms or other platforms ignore Bot policy', async t => {
+test('Bot IM actual legacy target and rooms retain routing while other platforms apply Bot policy', async t => {
   const s = await start({ platform: 'wecom' }); t.after(s.stop)
   const conn = await wecomConnection(s, { autoApprove: true, sessionMode: 'new' })
   conn.chats['dm-u1'] = { kind: 'direct', target: { botId: 'b' } }
@@ -6575,10 +6575,10 @@ test('Bot IM actual legacy target stays foreground and rooms or other platforms 
   const telegram = await add(other)
   other.rt.state.im.connections[telegram.id].paired.push({ id: 'u1', at: 1 })
   await dm(other, 'u1', 'telegram', { messageId: 'telegram' })
-  assert.equal(other.prompts.at(-1).sessionId, 'a')
+  assert.notEqual(other.prompts.at(-1).sessionId, 'a')
   await dm(other, 'unpaired', 'telegram request')
   await other.rt.imAutoApprove()
-  assert.ok(!other.rt.state.im.connections[telegram.id].paired.some(account => account.id === 'unpaired'))
+  assert.ok(other.rt.state.im.connections[telegram.id].paired.some(account => account.id === 'unpaired'))
 })
 
 test('Bot IM policy review keeps source threads without granting automatic admission', async t => {
@@ -7044,4 +7044,28 @@ test('WeCom dedicated task saved origin never forwards a fresh Web, API or unkno
     assert.equal(s.rt.captureImOrigin(sid), undefined)
     s.emitEvent(sid, 'turn/end', { reason: 'complete' })
   }
+})
+
+for (const platform of Object.keys(FIELDS)) for (const sessionMode of ['reuse', 'new', 'idle']) test(`${platform} applies Bot admission and ${sessionMode} session policy`, async t => {
+  const s = await start({ platform }); t.after(s.stop)
+  s.ctx.sessions.get = id => s.agentOf(id).session
+  s.ctx.sessions.flush = async () => true
+  await setImPolicy(s, 'a', { autoApprove: true, sessionMode, idleMinutes: 1 })
+  const view = await add(s)
+  const conn = s.rt.state.im.connections[view.id]
+  await dm(s, 'u1', 'request access')
+  await s.rt.imAutoApprove()
+  assert.ok(conn.paired.some(account => account.id === 'u1'))
+  await dm(s, 'u1', 'first', { messageId: 'shared-first', receivedAt: 1000 })
+  const first = s.prompts.at(-1).sessionId
+  assert.notEqual(first, 'a')
+  await dm(s, 'u1', 'second', { messageId: 'shared-second', receivedAt: 2000 })
+  const second = s.prompts.at(-1).sessionId
+  if (sessionMode === 'new') assert.notEqual(second, first)
+  else assert.equal(second, first)
+  await dm(s, 'u1', 'later', { messageId: 'shared-later', receivedAt: 62001 })
+  const later = s.prompts.at(-1).sessionId
+  if (sessionMode === 'reuse') assert.equal(later, first)
+  else assert.notEqual(later, second)
+  assert.equal(s.rt.state.bots.a.sessionId, 'a')
 })

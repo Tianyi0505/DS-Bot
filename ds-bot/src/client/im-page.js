@@ -112,7 +112,6 @@ function TargetMenu({ value, roster, rooms = false, label, onPick, disabled = fa
   const toggle = () => {
     if (isOpen) { close(); return }
     setQuery('')
-    if (list.current) list.current.scrollTop = 0
     open()
   }
   const pick = (next) => {
@@ -325,7 +324,7 @@ function DetailView({ conn, status, roster, actions, onBack }) {
           state === 'error' ? h('button', { type: 'button', className: 'bt-soft bt-soft-sm', disabled: busy || readOnly, onClick: () => run(actions.imRetry(conn.id)) }, t('Try again')) : null,
           h(Switch, { on: conn.enabled, label: t('Enabled'), disabled: busy || readOnly, onChange: on => run(actions.imUpdate(conn.id, { enabled: on })) }))),
       h(Row, { label: t('Talks to') }, h(TargetMenu, { value: conn.botId ? { botId: conn.botId } : null, roster, label: t('Talks to'), disabled: busy || readOnly, onPick: next => next?.botId && run(actions.imUpdate(conn.id, { botId: next.botId })) })),
-      conn.platform === 'wecom' && conn.botId && typeof actions.openSettings === 'function' ? h(Row, { label: t('Incoming messages') },
+      conn.botId && typeof actions.openSettings === 'function' ? h(Row, { label: t('Incoming messages') },
         h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: () => actions.openSettings('bots', conn.botId) }, t('Edit Bot'))) : null),
     conn.requests.length > 0 ? h('section', { className: 'bt-set-section' },
       h('h3', null, t('Waiting for approval')),

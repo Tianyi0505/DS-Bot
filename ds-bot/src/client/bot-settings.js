@@ -71,7 +71,7 @@ export function IncomingMessagesCard({ bot, actions, readOnly = false }) {
   }
   return h(Card, { title: t('Incoming messages') },
     h('div', { className: 'bt-set-row bt-bs-stack' },
-      h('span', { className: 'bt-set-hint' }, t("Currently WeCom only. Shared by this Bot's connections; does not approve tool calls.")),
+      h('span', { className: 'bt-set-hint' }, t("Applies to all IM connections for this Bot; does not approve tool calls.")),
       bot.imPolicy === undefined ? h('span', { className: 'bt-set-hint' }, t('Existing routing stays unchanged until you save these settings.')) : null,
       review ? h('span', { className: 'bt-policy-review', role: 'alert' }, review === 'conflict'
         ? t('Previous connection settings conflict. Safe settings are active. Review and apply your choices.')

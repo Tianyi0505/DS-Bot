@@ -46,7 +46,7 @@ export const JA = {
   'Session statistics': 'セッション統計',
   'System prompt': 'システムプロンプト',
   "Incoming messages": "受信メッセージ",
-  "Currently WeCom only. Shared by this Bot's connections; does not approve tool calls.": "現在は WeCom のみが対象です。この Bot の接続間で設定を共有し、ツールの呼び出しは承認しません。",
+  "Applies to all IM connections for this Bot; does not approve tool calls.": "この Bot のすべての IM 接続に適用されます。ツールの呼び出しは承認しません。",
   "Existing routing stays unchanged until you save these settings.": "この設定を保存するまで、既存のメッセージの送信先は変わりません。",
   "Previous connection settings conflict. Safe settings are active. Review and apply your choices.": "以前の接続設定が競合しています。安全な設定が有効です。内容を確認して適用してください。",
   "Previous settings were invalid. Safe settings are active. Review and apply your choices.": "以前の設定は無効でした。安全な設定が有効です。内容を確認して適用してください。",

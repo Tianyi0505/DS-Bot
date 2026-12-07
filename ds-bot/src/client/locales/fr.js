@@ -46,7 +46,7 @@ export const FR = {
   'Session statistics': 'Statistiques de session',
   'System prompt': 'Prompt système',
   "Incoming messages": "Messages entrants",
-  "Currently WeCom only. Shared by this Bot's connections; does not approve tool calls.": "WeCom uniquement pour le moment. Ces réglages sont partagés par les connexions de ce Bot et ne valident pas les appels aux outils.",
+  "Applies to all IM connections for this Bot; does not approve tool calls.": "Ces réglages s’appliquent à toutes les connexions de messagerie de ce Bot et ne valident pas les appels aux outils.",
   "Existing routing stays unchanged until you save these settings.": "Le routage existant reste inchangé tant que vous ne sauvegardez pas ces réglages.",
   "Previous connection settings conflict. Safe settings are active. Review and apply your choices.": "Les anciens réglages des connexions sont en conflit. Des réglages sûrs sont actifs. Vérifiez et appliquez vos choix.",
   "Previous settings were invalid. Safe settings are active. Review and apply your choices.": "Les anciens réglages étaient invalides. Des réglages sûrs sont actifs. Vérifiez et appliquez vos choix.",

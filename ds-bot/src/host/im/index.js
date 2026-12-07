@@ -2134,7 +2134,7 @@ export function install(rt) {
       if (msg.chat.kind === 'group' && !msg.mentioned) return
       if (!requested(conn, msg)) return
       await rt.save()
-      await sendText(conn, msg.chat, conn.platform === 'wecom' && storedImPolicy(rt.botOf(conn.botId)?.imPolicy).autoApprove === true
+      await sendText(conn, msg.chat, storedImPolicy(rt.botOf(conn.botId)?.imPolicy).autoApprove === true
         ? (langKey() === 'zh' ? '正在连接，连接后请重新发送消息。' : langKey() === 'zh-TW' ? '正在連線，連線後請重新傳送訊息。' : text('requestedAutomatic'))
         : text('requested'))
       return
@@ -3722,7 +3722,7 @@ export function install(rt) {
     approving = (async () => {
       if (!owner()) return
       for (const conn of Object.values(connections())) {
-        const eligible = () => owner() && connections()[conn.id] === conn && conn.enabled !== false && conn.platform === 'wecom' && storedImPolicy(rt.botOf(conn.botId)?.imPolicy).autoApprove === true
+        const eligible = () => owner() && connections()[conn.id] === conn && conn.enabled !== false && storedImPolicy(rt.botOf(conn.botId)?.imPolicy).autoApprove === true
         if (!eligible()) continue
         for (const request of [...(conn.requests ?? [])]) {
           if (!eligible()) break

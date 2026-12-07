@@ -1,10 +1,10 @@
-# WeCom admission and conversation policies
+# IM admission and conversation policies
 
-This is a deployment-specific extension to DS Bot 0.4.3. It does not change tool execution permissions or other IM platforms.
+Bot-level admission and conversation policies apply uniformly to every IM platform. Tool execution permissions remain unchanged.
 
 ## Bot settings
 
-A Bot may store an `imPolicy` object. The Bot is the only settings owner, even when several WeCom connections use it. Connections contain transport and account information, not policy overrides.
+A Bot may store an `imPolicy` object. The Bot is the only settings owner, even when several IM connections use it. Connections contain transport and account information, not policy overrides.
 
 ```json
 {
@@ -16,9 +16,9 @@ A Bot may store an `imPolicy` object. The Bot is the only settings owner, even w
 
 `autoApprove` is a boolean. `sessionMode` is `reuse`, `new`, or `idle`. `idleMinutes` is an integer from 1 through 1440. The user-only Bot update accepts a complete three-field object and rejects missing, unknown, or invalid fields before changing the Bot. Models and external Bot APIs cannot change this policy. Duplicating a Bot does not copy automatic admission access.
 
-The Bot settings page shows the choices above without writing them on mount. A Bot with no policy retains legacy routing until the user explicitly saves settings. Changing unrelated profile fields does not create or reset the policy. The connection settings page no longer edits or submits it. Although the policy belongs to the Bot, this extension still applies only to WeCom.
+The Bot settings page shows the choices above without writing them on mount. A Bot with no policy retains legacy routing until the user explicitly saves settings. Changing unrelated profile fields does not create or reset the policy. The connection settings page no longer edits or submits it. The same policy applies to every IM platform connected to the Bot.
 
-Auto-approval allows every pending request for an enabled WeCom connection once per second when its current default Bot permits it. It is deliberately opt-in. Anyone who can contact that WeCom bot can gain access. It does not approve tool calls, grant Main Bot status, or remove Private Bot restrictions. The existing first message creates a request; users send another message after being connected.
+Auto-approval allows every pending request for an enabled IM connection once per second when its current default Bot permits it. It is deliberately opt-in. Anyone who can contact that IM bot can gain access. It does not approve tool calls, grant Main Bot status, or remove Private Bot restrictions. The existing first message creates a request; users send another message after being connected.
 
 Admission reads the connection's default Bot. Conversation routing reads the actual resolved Bot, including a chat-specific target. A chat target never grants automatic admission. Rebinding a connection adopts the destination Bot's policy without copying settings between Bots.
 
@@ -46,7 +46,7 @@ A clean thread does not inherit parent session history or foreground fallback co
 
 ## Lifecycle and routing
 
-Pairing has one internal state transition shared by manual approval and the one-second worker. Only the writable lock-owning process runs the worker. Disabled connections, other platforms, read-only processes, and disposed hosts cannot auto-approve.
+Pairing has one internal state transition shared by manual approval and the one-second worker. Only the writable lock-owning process runs the worker. Disabled connections, read-only processes, and disposed hosts cannot auto-approve.
 
 IM threads use the existing Bot task and part ownership machinery. They must preserve exact routing for user messages, questions, views, approvals, output, and stop controls. The foreground polling-gap interceptor must leave messages addressed to IM tasks in their receiving inbox; those tasks are not stale foreground sessions. Verification must exercise the actual inbox-inserted event, not only the session passed to the prompt API. Completing a thread must not send its result to foreground. A reusable completed thread must reopen safely, and active pointers must survive task retirement and restart.
 
@@ -56,7 +56,7 @@ A prompt acknowledgement is not proof that DSH has admitted the message. Native 
 
 For IM tasks only, the trusted `ds-bot-own-memory` and `ds-bot-time-context` sources are internal context, not messages from another channel. They must not taint outbound IM routing. Web, API, and unknown RPC sources retain the existing isolation checks.
 
-WeCom results use proactive `aibot_send_msg` with the destination in `chatid` for both direct and group chats. Each send waits for its correlated acknowledgement. Errors, acknowledgement timeouts, and disconnection must reject the send rather than report success. Results must not depend on an old inbound callback ID.
+Each platform keeps its existing output transport and acknowledgement behavior. Conversation policies change admission and session ownership, not platform send semantics. WeCom keeps passive replies, with no proactive image fallback.
 
 ## Alternatives
 

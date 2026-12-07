@@ -95,7 +95,7 @@ const DICT_OVERRIDES = {
   "{percent} remaining": "剩餘 {percent}",
   "Resets: {time}": "重設時間：{time}",
   "Incoming messages": "傳入訊息",
-  "Currently WeCom only. Shared by this Bot's connections; does not approve tool calls.": "目前僅適用於企業微信。此 Bot 的多個連線共用這些設定，不會核准工具呼叫。",
+  "Applies to all IM connections for this Bot; does not approve tool calls.": "適用於此 Bot 的所有 IM 連線，不會核准工具呼叫。",
   "Existing routing stays unchanged until you save these settings.": "儲存這些設定前，現有訊息路由保持不變。",
   "Previous connection settings conflict. Safe settings are active. Review and apply your choices.": "原有連線設定存在衝突。目前使用安全設定，請檢查並套用你的選擇。",
   "Previous settings were invalid. Safe settings are active. Review and apply your choices.": "原有設定無效。目前使用安全設定，請檢查並套用你的選擇。",

@@ -94,7 +94,7 @@ var init_zh = __esm({
       "Session statistics": "会话统计",
       "System prompt": "系统提示词",
       "Incoming messages": "传入消息",
-      "Currently WeCom only. Shared by this Bot's connections; does not approve tool calls.": "目前仅适用于企业微信。此 Bot 的多个连接共用这些设置，不会批准工具调用。",
+      "Applies to all IM connections for this Bot; does not approve tool calls.": "适用于此 Bot 的所有 IM 连接，不会批准工具调用。",
       "Existing routing stays unchanged until you save these settings.": "保存这些设置前，现有消息路由保持不变。",
       "Previous connection settings conflict. Safe settings are active. Review and apply your choices.": "原有连接设置存在冲突。当前使用安全设置，请检查并应用你的选择。",
       "Previous settings were invalid. Safe settings are active. Review and apply your choices.": "原有设置无效。当前使用安全设置，请检查并应用你的选择。",
@@ -3943,7 +3943,7 @@ var init_zh_tw = __esm({
       "{percent} remaining": "剩餘 {percent}",
       "Resets: {time}": "重設時間：{time}",
       "Incoming messages": "傳入訊息",
-      "Currently WeCom only. Shared by this Bot's connections; does not approve tool calls.": "目前僅適用於企業微信。此 Bot 的多個連線共用這些設定，不會核准工具呼叫。",
+      "Applies to all IM connections for this Bot; does not approve tool calls.": "適用於此 Bot 的所有 IM 連線，不會核准工具呼叫。",
       "Existing routing stays unchanged until you save these settings.": "儲存這些設定前，現有訊息路由保持不變。",
       "Previous connection settings conflict. Safe settings are active. Review and apply your choices.": "原有連線設定存在衝突。目前使用安全設定，請檢查並套用你的選擇。",
       "Previous settings were invalid. Safe settings are active. Review and apply your choices.": "原有設定無效。目前使用安全設定，請檢查並套用你的選擇。",
@@ -4018,7 +4018,7 @@ var init_ja = __esm({
       "Session statistics": "セッション統計",
       "System prompt": "システムプロンプト",
       "Incoming messages": "受信メッセージ",
-      "Currently WeCom only. Shared by this Bot's connections; does not approve tool calls.": "現在は WeCom のみが対象です。この Bot の接続間で設定を共有し、ツールの呼び出しは承認しません。",
+      "Applies to all IM connections for this Bot; does not approve tool calls.": "この Bot のすべての IM 接続に適用されます。ツールの呼び出しは承認しません。",
       "Existing routing stays unchanged until you save these settings.": "この設定を保存するまで、既存のメッセージの送信先は変わりません。",
       "Previous connection settings conflict. Safe settings are active. Review and apply your choices.": "以前の接続設定が競合しています。安全な設定が有効です。内容を確認して適用してください。",
       "Previous settings were invalid. Safe settings are active. Review and apply your choices.": "以前の設定は無効でした。安全な設定が有効です。内容を確認して適用してください。",
@@ -8378,7 +8378,7 @@ var init_ko = __esm({
       "Session statistics": "세션 통계",
       "System prompt": "시스템 프롬프트",
       "Incoming messages": "수신 메시지",
-      "Currently WeCom only. Shared by this Bot's connections; does not approve tool calls.": "현재 WeCom에만 적용됩니다. 이 Bot의 연결들이 설정을 공유하며 도구 호출을 승인하지는 않습니다.",
+      "Applies to all IM connections for this Bot; does not approve tool calls.": "이 Bot의 모든 IM 연결에 적용되며 도구 호출을 승인하지는 않습니다.",
       "Existing routing stays unchanged until you save these settings.": "이 설정을 저장하기 전까지 기존 메시지 라우팅은 변경되지 않습니다.",
       "Previous connection settings conflict. Safe settings are active. Review and apply your choices.": "이전 연결 설정이 충돌합니다. 안전한 설정이 적용 중입니다. 원하는 설정을 검토하고 적용하세요.",
       "Previous settings were invalid. Safe settings are active. Review and apply your choices.": "이전 설정이 유효하지 않았습니다. 안전한 설정이 적용 중입니다. 원하는 설정을 검토하고 적용하세요.",
@@ -12783,7 +12783,7 @@ var init_es = __esm({
       "Session statistics": "Estadísticas de sesión",
       "System prompt": "Prompt del sistema",
       "Incoming messages": "Mensajes entrantes",
-      "Currently WeCom only. Shared by this Bot's connections; does not approve tool calls.": "Actualmente solo WeCom. Todas las conexiones de este Bot comparten estos ajustes; no aprueban llamadas a herramientas.",
+      "Applies to all IM connections for this Bot; does not approve tool calls.": "Se aplica a todas las conexiones de mensajería de este Bot; no aprueba llamadas a herramientas.",
       "Existing routing stays unchanged until you save these settings.": "El enrutamiento actual no cambia hasta que guardes estos ajustes.",
       "Previous connection settings conflict. Safe settings are active. Review and apply your choices.": "Los ajustes anteriores de las conexiones entran en conflicto. Se usan ajustes seguros. Revisa y aplica tus opciones.",
       "Previous settings were invalid. Safe settings are active. Review and apply your choices.": "Los ajustes anteriores no eran válidos. Se usan ajustes seguros. Revisa y aplica tus opciones.",
@@ -17188,7 +17188,7 @@ var init_fr = __esm({
       "Session statistics": "Statistiques de session",
       "System prompt": "Prompt système",
       "Incoming messages": "Messages entrants",
-      "Currently WeCom only. Shared by this Bot's connections; does not approve tool calls.": "WeCom uniquement pour le moment. Ces réglages sont partagés par les connexions de ce Bot et ne valident pas les appels aux outils.",
+      "Applies to all IM connections for this Bot; does not approve tool calls.": "Ces réglages s’appliquent à toutes les connexions de messagerie de ce Bot et ne valident pas les appels aux outils.",
       "Existing routing stays unchanged until you save these settings.": "Le routage existant reste inchangé tant que vous ne sauvegardez pas ces réglages.",
       "Previous connection settings conflict. Safe settings are active. Review and apply your choices.": "Les anciens réglages des connexions sont en conflit. Des réglages sûrs sont actifs. Vérifiez et appliquez vos choix.",
       "Previous settings were invalid. Safe settings are active. Review and apply your choices.": "Les anciens réglages étaient invalides. Des réglages sûrs sont actifs. Vérifiez et appliquez vos choix.",
@@ -21548,7 +21548,7 @@ var init_de = __esm({
       "Session statistics": "Sitzungsstatistik",
       "System prompt": "Systemprompt",
       "Incoming messages": "Eingehende Nachrichten",
-      "Currently WeCom only. Shared by this Bot's connections; does not approve tool calls.": "Derzeit nur WeCom. Diese Einstellungen gelten für alle Verbindungen dieses Bots und genehmigen keine Werkzeugaufrufe.",
+      "Applies to all IM connections for this Bot; does not approve tool calls.": "Gilt für alle IM-Verbindungen dieses Bots und genehmigt keine Werkzeugaufrufe.",
       "Existing routing stays unchanged until you save these settings.": "Die bisherige Weiterleitung bleibt erhalten, bis du diese Einstellungen speicherst.",
       "Previous connection settings conflict. Safe settings are active. Review and apply your choices.": "Bisherige Verbindungseinstellungen widersprechen sich. Sichere Einstellungen sind aktiv. Prüfe und übernimm deine Auswahl.",
       "Previous settings were invalid. Safe settings are active. Review and apply your choices.": "Bisherige Einstellungen waren ungültig. Sichere Einstellungen sind aktiv. Prüfe und übernimm deine Auswahl.",
@@ -54961,7 +54961,7 @@ function IncomingMessagesCard({ bot, actions, readOnly = false }) {
     (0, import_react45.createElement)(
       "div",
       { className: "bt-set-row bt-bs-stack" },
-      (0, import_react45.createElement)("span", { className: "bt-set-hint" }, t("Currently WeCom only. Shared by this Bot's connections; does not approve tool calls.")),
+      (0, import_react45.createElement)("span", { className: "bt-set-hint" }, t("Applies to all IM connections for this Bot; does not approve tool calls.")),
       bot.imPolicy === void 0 ? (0, import_react45.createElement)("span", { className: "bt-set-hint" }, t("Existing routing stays unchanged until you save these settings.")) : null,
       review2 ? (0, import_react45.createElement)("span", { className: "bt-policy-review", role: "alert" }, review2 === "conflict" ? t("Previous connection settings conflict. Safe settings are active. Review and apply your choices.") : t("Previous settings were invalid. Safe settings are active. Review and apply your choices.")) : null
     ),
@@ -70241,7 +70241,6 @@ function TargetMenu({ value, roster, rooms = false, label, onPick, disabled = fa
       return;
     }
     setQuery("");
-    if (list.current) list.current.scrollTop = 0;
     open();
   };
   const pick2 = (next) => {
@@ -70541,7 +70540,7 @@ function DetailView({ conn, status, roster, actions, onBack }) {
         )
       ),
       (0, import_react73.createElement)(Row2, { label: t("Talks to") }, (0, import_react73.createElement)(TargetMenu, { value: conn.botId ? { botId: conn.botId } : null, roster, label: t("Talks to"), disabled: busy || readOnly, onPick: (next) => next?.botId && run2(actions.imUpdate(conn.id, { botId: next.botId })) })),
-      conn.platform === "wecom" && conn.botId && typeof actions.openSettings === "function" ? (0, import_react73.createElement)(
+      conn.botId && typeof actions.openSettings === "function" ? (0, import_react73.createElement)(
         Row2,
         { label: t("Incoming messages") },
         (0, import_react73.createElement)("button", { type: "button", className: "bt-soft bt-soft-sm", onClick: () => actions.openSettings("bots", conn.botId) }, t("Edit Bot"))

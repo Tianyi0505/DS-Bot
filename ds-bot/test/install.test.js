@@ -166,6 +166,8 @@ test('apply registers listeners and effects in a fixed order', (t) => {
     'on agent/disposed',
     // bot-tasks.js: retired L3/L4 cleanup, send-admission RPC tracking, and group-relay discard hooks.
     'effect ds-bot: retired bot-tasks cleanup',
+    'on session/event',
+    'on agent/disposed',
     'on agent/inbox/inserted',
     'on agent/inbox/discarded',
     'on session/event',
@@ -248,6 +250,7 @@ test('apply registers listeners and effects in a fixed order', (t) => {
     'effect ds-bot: background jobs',
     'effect ds-bot: engine-settings passive session cache',
     'effect ds-bot: cloud auth',
+    'on agent/inbox/inserted',
     'on session/event',
     'effect ds-bot: im',
     'on agent/inbox/inserted',

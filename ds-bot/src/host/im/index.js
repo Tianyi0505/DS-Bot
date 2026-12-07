@@ -9,6 +9,8 @@ import { join } from 'node:path'
 import { replaceFile } from '../files.js'
 import { viewCardText } from '../parts.js'
 import { imPlatform, IM_PLATFORMS } from '../../shared/im-platforms.js'
+import { storedImPolicy } from '../../shared/im-policy.js'
+import { imConversations } from './conversations.js'
 import { isSilentTurnText, REPLY_KIND, SOURCE_KIND } from '../constants.js'
 import { isContextOnlySource } from '../context-messages.js'
 import { normalizeImOrigin, sameImChat, sameImOrigin } from './origin.js'
@@ -86,6 +88,14 @@ const secretField = key => key.replace(/[A-Z]/g, char => `_${char}`).toUpperCase
 export function install(rt) {
   const { ctx, state } = rt
   const imDir = join(rt.home, 'im')
+  const conversations = imConversations(rt)
+  rt.isPinnedImTask = conversations.pinned
+  const imTaskOf = sessionId => {
+    const botId = rt.selfOf?.(sessionId)
+    if (botId === undefined) return undefined
+    const bot = rt.botOf?.(botId)
+    return bot?.tasks?.find(task => task.origin === 'im' && (task.sessionId === sessionId || task.segments?.some(segment => segment.sessionId === sessionId)))
+  }
   const langKey = () => {
     const label = String(rt.uiLanguage?.() ?? '')
     if (label.startsWith('Traditional Chinese')) return 'zh-TW'
@@ -101,6 +111,7 @@ export function install(rt) {
     const lang = langKey()
     const table = {
       en: {
+        requestedAutomatic: 'Connecting to DS Bot. Please send your message again once connected.',
         requested: 'A connection request was sent to DS Bot; allow it in Settings → IM on the computer.',
         unbound: 'This IM bot is not bound to a Bot yet; pick one in DS Bot Settings → IM.',
         unboundGroup: 'This group is not bound yet; pick a group or a Bot for it in DS Bot Settings → IM.',
@@ -993,7 +1004,8 @@ export function install(rt) {
   }
   const captureImOrigin = (sessionId) => {
     if (sessionId === undefined || mixed.has(sessionId)) return undefined
-    return normalizeImOrigin(origins.get(sessionId))
+    if (imTaskOf(sessionId) !== undefined && (nonImTurn.has(sessionId) || apiOrigins.has(sessionId))) return undefined
+    return normalizeImOrigin(origins.get(sessionId) ?? imTaskOf(sessionId)?.imOrigin)
   }
   const originFromSaved = (entry) => {
     if (entry?.mixed === true) return undefined
@@ -1175,7 +1187,8 @@ export function install(rt) {
    * out on this connection alone.
    */
   const originOf = (sessionId) => {
-    const entry = sessionId === undefined ? undefined : origins.get(sessionId)
+    if (imTaskOf(sessionId) !== undefined && (mixed.has(sessionId) || nonImTurn.has(sessionId) || apiOrigins.has(sessionId))) return undefined
+    const entry = sessionId === undefined ? undefined : (origins.get(sessionId) ?? imTaskOf(sessionId)?.imOrigin)
     if (entry === undefined) return undefined
     const conn = Object.values(connections()).find(item => item.id === entry.connId)
     if (conn === undefined || !runners.has(conn.id)) return undefined
@@ -1198,12 +1211,14 @@ export function install(rt) {
     if (mixed.has(roomSid)) return undefined
     return originFromSaved(card.imOrigin)
   }
-  const canAnswerCard = (sessionId, card, conn, chat) => {
+  const canAnswerCard = (sessionId, card, conn, chat, senderId) => {
+    const imTask = imTaskOf(sessionId)
+    if (imTask !== undefined && imTask.imOrigin?.senderId !== senderId) return false
     if (!rt.groupOwners.has(sessionId) && card.imOrigin === undefined) return true
     const origin = cardOrigin(sessionId, card)
     return origin !== undefined && origin.conn.id === conn.id && origin.chatKey === chat.key
   }
-  const rememberRequest = (requestId, conn, chatKey, senderId, { roomCardOrigin, replyRef, sessionId }) => {
+  const rememberRequest = (requestId, conn, chatKey, senderId, { roomCardOrigin, replyRef, sessionId } = {}) => {
     // The binding is captured when the message arrives, not when it is admitted: a chat
     // rebound while the message waits in the queue still answers the target that asked.
     // `sessionId` lets the card-answer durability pre-check scan the right session
@@ -1250,6 +1265,7 @@ export function install(rt) {
       const coordOrigin = coordImOriginOfTask(entry.taskId)
       if (coordOrigin?.mixed === true) return undefined
       const task = rt.taskById?.(entry.taskId)?.task
+      if (task?.origin === 'im') return originOf(task.sessionId)
       const savedTaskOrigin = coordOrigin ?? task?.imOrigin
       if (savedTaskOrigin !== undefined) return originFromSaved(savedTaskOrigin)
       if (entry.roomId !== undefined && task?.dispatchApprovalOrigin !== undefined) {
@@ -1812,7 +1828,7 @@ export function install(rt) {
   }
   const submitViewCard = async (conn, chat, cardKey, found, choice, senderId, actionId, accountPin, proofRef, replyRef) => {
     if (openCard(conn, chat.key, cardKey) === undefined || found.view.issueDraft !== undefined) return false
-    if (!canAnswerCard(found.sessionId, found.view, conn, chat)) return false
+    if (!canAnswerCard(found.sessionId, found.view, conn, chat, senderId)) return false
     const deterministic = typeof actionId === 'string' && actionId.trim() !== ''
     const requestId = cardAnswerRequestId(conn, actionId, accountPin)
     if (deterministic) {
@@ -1897,7 +1913,7 @@ export function install(rt) {
     }
     const found = viewById(held[0].slice(2))
     if (found === undefined || openCard(conn, chat.key, held[0]) === undefined
-      || found.view.issueDraft !== undefined || !canAnswerCard(found.sessionId, found.view, conn, chat)) {
+      || found.view.issueDraft !== undefined || !canAnswerCard(found.sessionId, found.view, conn, chat, senderId)) {
       const consumed = await consumedCardAction(conn, chat, held[0], actionId, accountPin, proofRef)
       if (consumed !== 'answered') await sendCardReply(conn, chat, text('stale'))
       return true
@@ -1941,7 +1957,7 @@ export function install(rt) {
     }
     const valid = labels.filter(label => (found.question.options ?? []).some(option => option.label === label))
     if (valid.length === 0) return false
-    if (!canAnswerCard(found.sessionId, found.question, conn, chat)) return false
+    if (!canAnswerCard(found.sessionId, found.question, conn, chat, senderId)) return false
     const deterministic = typeof actionId === 'string' && actionId.trim() !== ''
     const requestId = cardAnswerRequestId(conn, actionId, accountPin)
     if (deterministic) {
@@ -1980,12 +1996,15 @@ export function install(rt) {
     }
     return 'answered'
   }
-  const answerApprovalCard = async (conn, chat, cardKey, choice) => {
+  const answerApprovalCard = async (conn, chat, cardKey, choice, senderId) => {
     const id = cardKey.slice(2)
     if (isPrivacyApprovalId(id)) {
       await sendCardReply(conn, chat, text('privacyApprovalRefused'))
       return 'refused'
     }
+    const approval = rt.approvalsView?.().find(item => `a:${item.id}` === cardKey)
+    const imTask = approval?.taskId === undefined ? undefined : rt.taskById?.(approval.taskId)?.task
+    if (imTask?.origin === 'im' && imTask.imOrigin?.senderId !== senderId) return false
     const held = openCard(conn, chat.key, cardKey)
     if (held === undefined) return false
     try {
@@ -2005,7 +2024,7 @@ export function install(rt) {
 
   // The chat's newest still-open card, questions and approvals together: a bare
   // number answers whatever arrived last, not always a question.
-  const newestOpenCard = (conn, chatKey) => {
+  const newestOpenCard = (conn, chatKey, senderId) => {
     const data = runtimes.get(conn.id)?.data
     if (data === undefined) return undefined
     for (const cardKey of Object.keys(data.cards).reverse()) {
@@ -2013,6 +2032,13 @@ export function install(rt) {
       if (cardKey.startsWith('a:') && isPrivacyApprovalId(cardKey.slice(2))) continue
       const entry = openCard(conn, chatKey, cardKey)?.entry
       if (entry === undefined) continue
+      const found = cardKey.startsWith('q:') ? questionById(cardKey.slice(2)) : cardKey.startsWith('v:') ? viewById(cardKey.slice(2)) : undefined
+      if (found !== undefined && !canAnswerCard(found.sessionId, found.question ?? found.view, conn, { key: chatKey }, senderId)) continue
+      if (cardKey.startsWith('a:')) {
+        const approval = rt.approvalsView?.().find(item => `a:${item.id}` === cardKey)
+        const task = approval?.taskId === undefined ? undefined : rt.taskById?.(approval.taskId)?.task
+        if (task?.origin === 'im' && task.imOrigin?.senderId !== senderId) continue
+      }
       if (entry.numbered ?? !cardKey.startsWith('v:')) return { cardKey, entry }
     }
     return undefined
@@ -2103,11 +2129,14 @@ export function install(rt) {
     }
   }
   const processInboundInner = async (conn, msg, inboundKey, legacyKey = '', accountPin) => {
+    const receivedAt = Number.isFinite(msg.receivedAt) ? msg.receivedAt : Date.now()
     if (!paired(conn, msg.sender.id)) {
       if (msg.chat.kind === 'group' && !msg.mentioned) return
       if (!requested(conn, msg)) return
       await rt.save()
-      await sendText(conn, msg.chat, text('requested'))
+      await sendText(conn, msg.chat, conn.platform === 'wecom' && storedImPolicy(rt.botOf(conn.botId)?.imPolicy).autoApprove === true
+        ? (langKey() === 'zh' ? '正在连接，连接后请重新发送消息。' : langKey() === 'zh-TW' ? '正在連線，連線後請重新傳送訊息。' : text('requestedAutomatic'))
+        : text('requested'))
       return
     }
     conn.chats ??= {}
@@ -2148,6 +2177,13 @@ export function install(rt) {
     }
     const checkPriorImAdmission = async () => {
       if (inboundKey === '' || typeof rt.findAdmittedForSend !== 'function') return false
+      const priorRequestId = `im:${conn.platform}:${inboundKey}`
+      const journal = conn.imAdmissions?.[priorRequestId]
+      if (journal !== undefined && target?.botId !== undefined && conversations.enabled(conn, target?.botId)) {
+        const scope = conversations.scopeOf(conn, msg.chat.key, msg.sender.id, bindingOf(conn, msg.chat.key), target.botId)
+        if (journal.scope !== scope) throw Object.assign(new Error('This IM request belongs to a different source'), { code: 'bot/stale' })
+        if (journal.phase === 'admitted') { await persistInboundSeen(); return true }
+      }
       const targetRef = target?.botId ?? target?.roomId
       // The receipt scan is scoped to this chat's current target AND its
       // recorded former bindings (`chat.pastTargets` and connection-level
@@ -2218,6 +2254,7 @@ export function install(rt) {
             { durable: false },
           )
         }
+        await conversations.admitted(admitted.sessionId, priorRequestId, true)
         await persistInboundSeen()
         return true
       }
@@ -2280,7 +2317,11 @@ export function install(rt) {
           await sendText(conn, msg.chat, text(msg.chat.kind === 'group' ? 'unboundGroup' : 'unbound'))
           return
         }
-        const stopped = target.botId !== undefined ? await rt.stopChat(target.botId) : await rt.stopRoomWork(target.roomId)
+        const scoped = conversations.enabled(conn, target?.botId) && target.botId !== undefined
+        const scope = scoped ? conversations.scopeOf(conn, msg.chat.key, msg.sender.id, bindingOf(conn, msg.chat.key), target.botId) : undefined
+        const held = scope === undefined ? undefined : rt.taskById?.(conn.imConversations?.[scope]?.taskId)
+        const stopped = scoped ? (held === undefined ? false : await rt.stopTask(held.bot.id, held.task.id))
+          : target.botId !== undefined ? await rt.stopChat(target.botId) : await rt.stopRoomWork(target.roomId)
         await persistInboundSeen()
         await sendText(conn, msg.chat, text(stopped ? 'stopped' : 'idle'))
         return
@@ -2313,7 +2354,8 @@ export function install(rt) {
       }
       if (NUMBERS.test(body)) {
         const picked = body.trim().split(/\s+/).map(Number)
-        const held = newestOpenCard(conn, msg.chat.key)
+        const pendingBusiness = inboundKey !== '' ? conn.imAdmissions?.[`im:${conn.platform}:${inboundKey}`] : undefined
+        const held = pendingBusiness !== undefined && pendingBusiness.phase !== 'admitted' ? undefined : newestOpenCard(conn, msg.chat.key, msg.sender.id)
         const privacyPending = held === undefined && picked.length === 1 && (picked[0] === 1 || picked[0] === 2) && hasOpenPrivacyCard(conn, msg.chat.key)
         // Before letting a bare numeric message answer an open card, suppress redelivered
         // ordinary messages already admitted into DSH (even if `conn.seenInbound` was lost
@@ -2350,7 +2392,7 @@ export function install(rt) {
           && picked.length === 1 && (picked[0] === 1 || picked[0] === 2)) {
           const entry = rt.approvalsView().find(item => `a:${item.id}` === held.cardKey)
           if (entry !== undefined && !isPrivacyApprovalEntry(entry)) {
-            const answered = await answerApprovalCard(conn, msg.chat, held.cardKey, picked[0] === 1 ? 'allow' : 'reject')
+            const answered = await answerApprovalCard(conn, msg.chat, held.cardKey, picked[0] === 1 ? 'allow' : 'reject', msg.sender.id)
             if (answered === 'answered' && shouldClaimApprovalChat(conn, msg.chat, entry)) claimChat(conn, msg.chat, msg.sender.id)
             if (answered !== false) { await persistInboundSeen(); return }
           }
@@ -2379,6 +2421,9 @@ export function install(rt) {
         await sendText(conn, msg.chat, text(msg.chat.kind === 'group' ? 'unboundGroup' : 'unbound'))
         return
       }
+      const businessJournal = inboundKey !== '' ? conn.imAdmissions?.[`im:${conn.platform}:${inboundKey}`] : undefined
+      if (conversations.enabled(conn, target?.botId) && target.botId !== undefined && (businessJournal === undefined || businessJournal.phase === 'admitted')
+        && await checkPriorImAdmission()) return
       const sessionId = target.botId ?? target.roomId
       let requestId
       try {
@@ -2386,36 +2431,62 @@ export function install(rt) {
         // Session moves on to a fresh part (`room.sessionId`) while `room.id` stays the
         // first one, so uploading under the id leaves the receipt on a Session the
         // message never reaches and DSH drops the file (#1121).
-        const uploadTo = target.botId !== undefined
-          ? rt.chatOf(target.botId)
-          : rt.sessionOfRoom(rt.roomOf(target.roomId))
-        const content = []
-        // A quoted reply goes in as the quoted message, then what the user said:
-        // commands above are read from the reply alone.
-        const quoted = msg.quote === undefined ? undefined : await quotedText(conn, msg.chat.key, msg.quote)
-        const said = quoted === undefined ? effectiveBody : composeQuoted(effectiveBody, quoted)
-        if (said !== '') content.push({ type: 'text', text: said })
-        for (const image of msg.images ?? []) content.push({ type: 'image', mediaType: image.mediaType, data: image.data })
-        const env = await envFor(conn)
-        for (const file of msg.files ?? []) {
-          try {
-            const receiptId = await env.uploadFile(uploadTo, file)
-            content.push({ type: 'file', receiptId })
-          } catch {
-            await sendText(conn, msg.chat, text('noFile'))
-          }
-        }
-        if (content.length === 0) {
-          releaseInboundSeen()
-          return
-        }
         requestId = inboundKey !== ''
           ? `im:${conn.platform}:${inboundKey}`
           : `im:${conn.platform}:${randomUUID()}`
-        // The turn this starts belongs to this chat: its replies go back here and nowhere else.
-        if (conn.platform === 'weixin') await rememberWeixinRequest(conn, requestId, msg.chat.key, msg.sender.id)
-        else rememberRequest(requestId, conn, msg.chat.key, msg.sender.id, { replyRef: msg.replyRef })
-        const delivered = await rt.sendUser({ sessionId, content, requestId, mode: promptMode })
+        const origin = { connId: conn.id, chatKey: msg.chat.key, senderId: msg.sender.id, binding: bindingOf(conn, msg.chat.key) }
+        const independent = conversations.enabled(conn, target.botId)
+        const current = () => !stopped && runners.has(conn.id) && connections()[conn.id] === conn && conn.enabled !== false
+          && rt.readOnly() === undefined && paired(conn, msg.sender.id) && bindingOf(conn, msg.chat.key) === origin.binding
+          && resolveTarget(conn, conn.chats?.[msg.chat.key])?.botId === target.botId
+          && conversations.enabled(conn, target.botId) === independent
+        const prepareAndSend = async receivingSessionId => {
+          const uploadTo = receivingSessionId ?? (target.botId !== undefined
+            ? rt.chatOf(target.botId)
+            : rt.sessionOfRoom(rt.roomOf(target.roomId)))
+          const content = []
+          // A quoted reply goes in as the quoted message, then what the user said:
+          // commands above are read from the reply alone.
+          const quoted = msg.quote === undefined ? undefined : await quotedText(conn, msg.chat.key, msg.quote)
+          const said = quoted === undefined ? effectiveBody : composeQuoted(effectiveBody, quoted)
+          if (said !== '') content.push({ type: 'text', text: said })
+          for (const image of msg.images ?? []) content.push({ type: 'image', mediaType: image.mediaType, data: image.data })
+          const env = await envFor(conn)
+          for (const file of msg.files ?? []) {
+            try {
+              const receiptId = await env.uploadFile(uploadTo, file)
+              content.push({ type: 'file', receiptId })
+            } catch {
+              await sendText(conn, msg.chat, text('noFile'))
+            }
+          }
+          if (content.length === 0) {
+            releaseInboundSeen()
+            return
+          }
+
+          if (!current()) throw Object.assign(new Error('This IM binding is no longer active'), { code: 'bot/stale' })
+          // The turn this starts belongs to this chat: its replies go back here and nowhere else.
+          if (conn.platform === 'weixin') await rememberWeixinRequest(conn, requestId, msg.chat.key, msg.sender.id)
+          else rememberRequest(requestId, conn, msg.chat.key, msg.sender.id, { replyRef: msg.replyRef })
+          return rt.sendUser({ sessionId: receivingSessionId ?? sessionId, content, requestId, mode: promptMode })
+        }
+        let delivered
+        if (conversations.enabled(conn, target?.botId) && target.botId !== undefined && steerCommand !== null) {
+          const scope = conversations.scopeOf(conn, msg.chat.key, msg.sender.id, origin.binding, target.botId)
+          const held = rt.taskById?.(conn.imConversations?.[scope]?.taskId)
+          if (held === undefined) {
+            await persistInboundSeen()
+            await sendText(conn, msg.chat, text('idle'))
+            return
+          }
+          await rt.reopenImTask(held.task.id)
+          delivered = await prepareAndSend(held.task.sessionId)
+        } else delivered = conversations.enabled(conn, target?.botId) && target.botId !== undefined
+          ? await conversations.business({ conn, origin, botId: target.botId, requestId, receivedAt,
+            current,
+            send: prepareAndSend })
+          : await prepareAndSend()
         // Persist `conn.seenInbound` ONLY after the exact receiving DSH Session confirms
         // flush() === true (or a cold on-disk session already holds `requestId`), never by
         // resolving the logical Bot/room id whose foreground may have moved since prompt admission.
@@ -2531,7 +2602,7 @@ export function install(rt) {
     if (data.startsWith('a:') && cut > 2) {
       if (choice === 'allow' || choice === 'reject') {
         const entry = rt.approvalsView?.().find(item => `a:${item.id}` === cardKey)
-        const answered = await answerApprovalCard(conn, chat, cardKey, choice)
+        const answered = await answerApprovalCard(conn, chat, cardKey, choice, action.sender.id)
         if (answered === 'answered' && shouldClaimApprovalChat(conn, chat, entry)) claimChat(conn, chat, action.sender.id)
         else if (answered === false) await sendCardReply(conn, chat, text('stale'))
       }
@@ -3193,6 +3264,7 @@ export function install(rt) {
   }
 
   const updateConnection = async (body) => {
+    if (Object.hasOwn(body, 'wecom')) throw new Error('Incoming-message policy moved to Bot settings')
     const conn = connections()[String(body.id ?? '')]
     if (conn === undefined) throw new Error('No such IM bot')
     const platform = imPlatform(conn.platform)
@@ -3624,9 +3696,47 @@ export function install(rt) {
     await rt.save()
     return true
   }
+  const pairRequest = async (conn, senderId, allow) => {
+    const at = (conn.requests ?? []).findIndex(entry => entry.id === senderId)
+    if (at === -1) throw new Error('This request is gone')
+    const [request] = conn.requests.splice(at, 1)
+    if (allow) {
+      if (!paired(conn, request.id)) conn.paired = [...(conn.paired ?? []), { id: request.id, name: request.name, at: Date.now() }]
+      conn.chats ??= {}
+      conn.chats[request.chatKey] ??= { kind: request.chatKind, title: request.name, at: Date.now() }
+    }
+    await rt.save({ required: true })
+    if (allow && connections()[conn.id] === conn && conn.enabled !== false) {
+      const chat = conn.chats[request.chatKey]
+      const target = resolveTarget(conn, chat)
+      const name = target === undefined ? undefined : targetName(conn, target)
+      await sendTo(conn, request.chatKey, { key: request.chatKey, kind: request.chatKind, title: chat.title },
+        name === undefined ? text(request.chatKind === 'group' ? 'unboundGroup' : 'unbound') : text('connected', { target: name }))
+    }
+    return true
+  }
+  let approving
+  const autoApprove = () => {
+    if (approving !== undefined) return approving
+    const owner = () => !stopped && rt.readOnly() === undefined && rt.teamWriteAccess?.() === 'locked'
+    approving = (async () => {
+      if (!owner()) return
+      for (const conn of Object.values(connections())) {
+        const eligible = () => owner() && connections()[conn.id] === conn && conn.enabled !== false && conn.platform === 'wecom' && storedImPolicy(rt.botOf(conn.botId)?.imPolicy).autoApprove === true
+        if (!eligible()) continue
+        for (const request of [...(conn.requests ?? [])]) {
+          if (!eligible()) break
+          if (!(conn.requests ?? []).includes(request)) continue
+          await pairRequest(conn, request.id, true)
+        }
+      }
+    })().finally(() => { approving = undefined })
+    return approving
+  }
 
   const endpoints = {
     async 'im-add'(body) {
+      if (Object.hasOwn(body, 'wecom')) throw new Error('Incoming-message policy moved to Bot settings')
       const platform = imPlatform(String(body.platform ?? ''))
       if (platform === undefined || adapters[platform.id] === undefined) throw new Error('This platform is not available yet')
       const bot = rt.botOf(String(body.botId ?? ''))
@@ -3658,16 +3768,6 @@ export function install(rt) {
       return viewOf(conn)
     },
     async 'im-update'(body) {
-      // Two updates (or an update racing a removal) on the SAME connection
-      // must never overlap: the account swap is a multi-step mutation of
-      // secrets, binding and cursor, and an interleaved second pass would
-      // stop the first pass's fresh runner or let one swap's cursor reset
-      // land inside the other's epoch migration. Operations on DIFFERENT
-      // connections stay fully parallel — the mutex is per connection id.
-      // `sync()` runs strictly AFTER releasing the per-connection lock so a
-      // concurrent `im-retry` (which queues on `syncing` then enters
-      // `recoverInterruptedSwap` -> `serializedConnectionOp`) can never AB-BA
-      // deadlock with `im-update`.
       const id = String(body.id ?? '')
       const updated = await serializedConnectionOp(id, () => updateConnection(body))
       await sync()
@@ -3683,23 +3783,7 @@ export function install(rt) {
     async 'im-pair'(body) {
       const conn = connections()[String(body.id ?? '')]
       if (conn === undefined) throw new Error('No such IM bot')
-      const at = (conn.requests ?? []).findIndex(entry => entry.id === String(body.senderId ?? ''))
-      if (at === -1) throw new Error('This request is gone')
-      const [request] = conn.requests.splice(at, 1)
-      if (body.allow === true) {
-        conn.paired = [...(conn.paired ?? []), { id: request.id, name: request.name, at: Date.now() }]
-        conn.chats ??= {}
-        conn.chats[request.chatKey] ??= { kind: request.chatKind, title: request.name, at: Date.now() }
-        await rt.save()
-        const chat = conn.chats[request.chatKey]
-        const target = resolveTarget(conn, chat)
-        const name = target === undefined ? undefined : targetName(conn, target)
-        await sendTo(conn, request.chatKey, { key: request.chatKey, kind: request.chatKind, title: chat.title },
-          name === undefined ? text(request.chatKind === 'group' ? 'unboundGroup' : 'unbound') : text('connected', { target: name }))
-      } else {
-        await rt.save()
-      }
-      return true
+      return pairRequest(conn, String(body.senderId ?? ''), body.allow === true)
     },
     async 'im-unpair'(body) {
       const conn = connections()[String(body.id ?? '')]
@@ -4077,6 +4161,16 @@ export function install(rt) {
     return Object.fromEntries([...imVia.entries()].map(([sessionId, seqs]) => [sessionId, { ...seqs }]))
   }
 
+  // Prompt acknowledgement precedes native inbox persistence. Commit only after
+  // the exact receiving session supplies evidence, outside Session.append().
+  const confirmImAdmission = (sessionId, source) => {
+    if (typeof source?.rpcId !== 'string' || !source.rpcId.startsWith('im:')) return
+    void trackOutbound(conversations.admitted(sessionId, source.rpcId).catch(error => rt.warn('ds-bot: IM admission confirmation failed: %s', error)))
+  }
+  ctx.on('agent/inbox/inserted', ({ agent, message } = {}) => {
+    confirmImAdmission(agent?.id ?? agent?.session?.id, message?.source)
+  })
+
   // ----------------------------------------------------------------- outbound
   ctx.on('session/event', (session, event) => {
     if (event.type === 'turn/start') {
@@ -4117,12 +4211,15 @@ export function install(rt) {
     }
     if (event.type === 'user/message') {
       const source = event.data?.source
+      confirmImAdmission(session.id, source)
       if (typeof source?.rpcId === 'string' && consumedRequests.has(source.rpcId)) return
       const savedRequest = weixinRequestOf(source, session.id)
       if (savedRequest?.entry.consumedOn !== undefined) return
-      // Host-injected context (memory recall, time context, silent Bot notes/cancellations/
-      // stops) and foreground handoffs never touch pendingReset or drop/mix the IM origin.
-      if (isContextOnlySource(source) || (source?.kind === SOURCE_KIND && source.role === 'task-handoff')) {
+      // A context notice is ignorable only while it carries no route of its own: a
+      // memory or clock message stamped with an `api:`/`im:` rpcId is the turn's
+      // real opener, and skipping it would let that turn keep forwarding to IM.
+      const contextOnly = isContextOnlySource(source) && source?.rpcId === undefined
+      if (contextOnly || (source?.kind === SOURCE_KIND && source.role === 'task-handoff')) {
         // intentionally ignored
       } else {
         const imOrigin = source?.imOrigin
@@ -4264,7 +4361,7 @@ export function install(rt) {
       }
     }
     const botId = rt.chatOwners.get(session.id)
-    if (botId === undefined || rt.taskOwners?.has(session.id)) {
+    if (botId === undefined || (rt.taskOwners?.has(session.id) && imTaskOf(session.id) === undefined)) {
       // A group's own chat has no Bot of its own (onRoomLine handles it), and a background
       // task reports back through its foreground chat rather than streaming raw lines to IM.
       imVia.delete(session.id)
@@ -4411,15 +4508,19 @@ export function install(rt) {
   }
 
   let interval
+  let approveInterval
   ctx.effect(() => {
     interval = setInterval(() => {
       void trackOutbound(rt.refresh().then(() => sync()).catch(() => {}))
     }, RECONCILE_MS)
     interval.unref?.()
+    approveInterval = setInterval(() => { void trackOutbound(autoApprove().catch(error => rt.warn('ds-bot: IM auto-approval failed: %s', error))) }, 1000)
+    approveInterval.unref?.()
     void trackOutbound(rt.load().then(() => sync()).catch(() => {}))
     return () => {
       stopped = true
       clearInterval(interval)
+      clearInterval(approveInterval)
       resumedOrigins.clear()
       launchOrigins.clear()
       taintedCoordWorks.clear()
@@ -4454,7 +4555,7 @@ export function install(rt) {
     return [id, { state: status.state, ...(status.error !== undefined ? { error: status.error } : {}), at: status.at }]
   }))
 
-  Object.assign(rt, { imView, imStatusView, imViaView, questionImWithheld, imEndpoint, imWhenIdle, holdImOrigin, peekImOrigin, dropImOrigin, captureImOrigin, coordWorkImOrigin, clearImOrigin, clearRoomWebRound, taintRoomImOrigin, classifyRoomUserSource,
+  Object.assign(rt, { imAutoApprove: autoApprove, imView, imStatusView, imViaView, questionImWithheld, imEndpoint, imWhenIdle, holdImOrigin, peekImOrigin, dropImOrigin, captureImOrigin, coordWorkImOrigin, clearImOrigin, clearRoomWebRound, taintRoomImOrigin, classifyRoomUserSource,
     taskReportHasImOrigin: taskId => taskReportImOrigin(taskId)?.connId !== undefined,
   })
 }

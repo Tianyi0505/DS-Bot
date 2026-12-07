@@ -158,6 +158,34 @@ const until = async (check, { turns = 500, stepMs = 20 } = {}) => {
   throw new Error(`until: the condition did not hold within ${turns} event-loop turns (${(turns * stepMs / 1000).toFixed(0)} s at full speed; ${wall} s wall elapsed)`)
 }
 
+test('IM policy is user-only, validates before awaits, and only complete saves clear review', async t => {
+  const { stop } = start({ version: 1, mainBotIds: ['a'], bots: { a: { id: 'a', name: 'Alpha', sessionId: 'a', imPolicy: { autoApprove: false, sessionMode: 'reuse', idleMinutes: 30, migrationReview: 'conflict' } }, b: { id: 'b', name: 'Beta', sessionId: 'b' } } })
+  t.after(stop)
+  await rt.load()
+  const bot = rt.state.bots.a
+  const before = JSON.stringify(bot)
+  let awaits = 0
+  const clean = rt.cleanWorkDir
+  rt.cleanWorkDir = async () => { awaits += 1; return undefined }
+  for (const actor of ['a', API_ACTOR, null]) {
+    await assert.rejects(rt.updateBot('a', { name: 'Changed', workDir: '', imPolicy: undefined }, actor), /Only the user/)
+  }
+  for (const imPolicy of [undefined, null, {}, { autoApprove: true }, { autoApprove: false, sessionMode: 'reuse', idleMinutes: 30, migrationReview: 'conflict' }]) {
+    await assert.rejects(rt.updateBot('a', { name: 'Changed', workDir: '', imPolicy }))
+  }
+  assert.equal(awaits, 0)
+  assert.equal(JSON.stringify(bot), before)
+  rt.cleanWorkDir = clean
+  await rt.updateBot('a', { role: 'Updated' })
+  assert.equal(bot.imPolicy.migrationReview, 'conflict')
+  const imPolicy = { autoApprove: true, sessionMode: 'idle', idleMinutes: 45 }
+  await rt.updateBot('a', { imPolicy })
+  assert.deepEqual(bot.imPolicy, imPolicy)
+  assert.equal(rt.state.bots.b.imPolicy, undefined)
+  const copy = await rt.duplicateBot('a')
+  assert.equal(copy.imPolicy, undefined)
+})
+
 test('API-created Bots retain a non-user creator across persistence and receive no Main rights', async t => {
   const { stop, home, sent } = start(undefined, { models: ['deepseek-v4-flash'] })
   t.after(stop)

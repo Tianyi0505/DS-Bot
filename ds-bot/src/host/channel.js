@@ -2059,6 +2059,10 @@ export function install(rt) {
   // takes (text, image, file receipts); `requestId` lands on the message's source.
   function ownThreadTarget(ref, past = rt.pastOwners.get(ref)) {
     if (rt.botOf(ref)) return rt.chatOf(ref)
+    const imBot = rt.botOf(rt.selfOf(ref))
+    const imThread = threadOfPart(imBot, ref)
+    const imTask = imThread?.thread === 'task' ? imBot.tasks[imThread.index] : undefined
+    if (imTask?.origin === 'im') return imTask.sessionId
     const taskOwner = rt.taskOwners?.get(ref)
     if (taskOwner !== undefined) {
       if (taskOwner.roomId !== undefined) {

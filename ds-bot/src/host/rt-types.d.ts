@@ -740,8 +740,12 @@ export interface HostRuntime {
   imAutoApprove: any
   /** @owner src/host/im/index.js */
   imEndpoint: any
+  /** @owner src/host/im/index.js */
+  imRecipient: any
   /** @owner src/host/handoffs.js */
   imReplyOrigin: any
+  /** @owner src/host/im/index.js */
+  imSend: any
   /** @owner src/host/im/index.js */
   imStatusView: any
   /** @owner src/host/im/index.js */

@@ -29,6 +29,9 @@ const MAX_SUMMARY_CHARS = 240
 const MAX_ERROR_CHARS = 1_000
 const MAX_STATE_KEYS = 64
 const MAX_STATE_BYTES = 64 * 1024
+const MAX_TASK_ENV_VARS = 64
+const MAX_TASK_ENV_VALUE_CHARS = 16_384
+const TASK_ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 const MAX_TOOL_CALLS = 25
 const MAX_CONCURRENT_CHECKS = 3
 const DEFAULT_TIMEOUT_MS = 30_000
@@ -428,6 +431,7 @@ function taskExecutionConfig(task) {
   return {
     title: String(task?.title ?? ''),
     script: String(task?.script ?? ''),
+    env: canonicalTaskEnv(task?.env),
     prompt: String(task?.prompt ?? ''),
     when: task?.when ?? null,
     timeoutMs: task?.timeoutMs ?? DEFAULT_TIMEOUT_MS,
@@ -444,6 +448,38 @@ function clampTimeout(ms) {
   const n = Number(ms)
   if (!Number.isFinite(n)) throw invalid('Invalid timeout')
   return Math.max(MIN_TIMEOUT_MS, Math.min(MAX_TIMEOUT_MS, Math.round(n)))
+}
+
+function normalizeTaskEnv(env) {
+  if (env === undefined || env === null) return Object.create(null)
+  if (typeof env !== 'object' || Array.isArray(env)) throw invalid('Task env must be a string-to-string object')
+  const entries = Object.entries(env)
+  if (entries.length > MAX_TASK_ENV_VARS) throw invalid(`Task env cannot exceed ${MAX_TASK_ENV_VARS} variables`)
+  const normalized = Object.create(null)
+  let totalChars = 0
+  for (const [name, value] of entries) {
+    if (!TASK_ENV_NAME_RE.test(name) || FORBIDDEN_STATE_KEYS.has(name)) throw invalid(`Invalid task env name: ${name}`)
+    if (typeof value !== 'string') throw invalid(`Task env value for ${name} must be a string`)
+    if (value.length > MAX_TASK_ENV_VALUE_CHARS) throw invalid(`Task env value for ${name} is too long`)
+    totalChars += name.length + value.length
+    if (totalChars > MAX_STATE_BYTES) throw invalid('Task env exceeds maximum size')
+    normalized[name] = value
+  }
+  return normalized
+}
+
+function canonicalTaskEnv(env) {
+  const normalized = normalizeTaskEnv(env)
+  return Object.fromEntries(Object.keys(normalized).sort().map(name => [name, normalized[name]]))
+}
+
+function sameTaskEnv(left, right) {
+  const a = normalizeTaskEnv(left)
+  const b = normalizeTaskEnv(right)
+  const aKeys = Object.keys(a).sort()
+  const bKeys = Object.keys(b).sort()
+  return aKeys.length === bKeys.length
+    && aKeys.every((name, index) => name === bKeys[index] && a[name] === b[name])
 }
 
 function validateScriptText(script) {
@@ -905,6 +941,7 @@ export function createScriptSchedules(rt) {
         await checkScriptPolicy(script, task.title, agent, controller.signal)
         const toolFunctions = buildToolBindings(agent, sessionId, isGroup, controller.signal)
         const stateBox = buildStateBindings(task.state)
+        const taskEnv = normalizeTaskEnv(task.env)
         const taskFunctions = Object.assign(Object.create(null), {
           async info() {
             return {
@@ -925,6 +962,13 @@ export function createScriptSchedules(rt) {
             errorClass: { name: 'ToolCallError', memberNameProperty: 'toolName' },
           },
           { global: 'state', functions: stateBox.functions },
+          { global: 'env', functions: Object.assign(Object.create(null), {
+            get(name) {
+              if (typeof name !== 'string') throw new Error('env.get(name) requires a string name')
+              return Object.hasOwn(taskEnv, name) ? taskEnv[name] : null
+            },
+            keys() { return Object.keys(taskEnv) },
+          }) },
           { global: 'task', functions: taskFunctions },
         ]
         const program = wrapHardenedProgram(script, runtime.programFormat)
@@ -1136,16 +1180,18 @@ export function createScriptSchedules(rt) {
     }
   }
 
-  async function testDraft({ target, title, script, prompt, timeoutMs }) {
+  async function testDraft({ target, title, script, prompt, timeoutMs, env }) {
     const readOnly = rt.readOnly?.()
     if (readOnly !== undefined) throw Object.assign(new Error(readOnly), { code: 'bot/read-only' })
     const resolvedTarget = resolveTargetInput(target)
     const validScript = validateScriptText(script)
+    const cleanEnv = normalizeTaskEnv(env)
     const draftTask = {
       id: 'draft',
       title: String(title ?? '').trim() || 'Check draft',
       target: resolvedTarget,
       script: validScript,
+      env: cleanEnv,
       prompt: String(prompt ?? '').trim(),
       timeoutMs: clampTimeout(timeoutMs),
       state: {},
@@ -1279,7 +1325,7 @@ export function createScriptSchedules(rt) {
     return out
   }
 
-  async function createTask({ target, title, script, prompt = '', when, timeoutMs, runnerBotId }, { signal, cancelMessage } = {}) {
+  async function createTask({ target, title, script, prompt = '', when, timeoutMs, runnerBotId, env }, { signal, cancelMessage } = {}) {
     if (!isAvailable()) throw invalid('Code Mode runtime (ptcRuntime) is not available in this host.')
     const resolvedTarget = resolveTargetInput(target)
     if (resolvedTarget.kind === 'room' && rt.groupVaultUnavailable?.()) {
@@ -1289,6 +1335,7 @@ export function createScriptSchedules(rt) {
     if (cleanTitle === '') throw invalid('Give the task a name')
     if (cleanTitle.length > MAX_TITLE) throw invalid(`Keep the name under ${MAX_TITLE} characters`)
     const cleanScript = validateScriptText(script)
+    const cleanEnv = normalizeTaskEnv(env)
     const cleanPrompt = String(prompt ?? '').trim()
     if (cleanPrompt.length > MAX_PROMPT_CHARS) throw invalid(`Keep the prompt under ${MAX_PROMPT_CHARS} characters`)
     const nowMs = Date.now()
@@ -1303,6 +1350,7 @@ export function createScriptSchedules(rt) {
       target: resolvedTarget,
       ...(resolvedTarget.kind === 'room' && typeof runnerBotId === 'string' && runnerBotId !== '' ? { runnerBotId } : {}),
       script: cleanScript,
+      env: cleanEnv,
       prompt: cleanPrompt,
       when: normalizedWhen,
       status: 'active',
@@ -1399,6 +1447,7 @@ export function createScriptSchedules(rt) {
           task.lastError = null
         }
       }
+      if (patch.env !== undefined) task.env = normalizeTaskEnv(patch.env)
       if (patch.timeoutMs !== undefined) task.timeoutMs = clampTimeout(patch.timeoutMs)
       if (patch.when !== undefined) {
         const normalizedWhen = normalizeWhen(patch.when, nowMs)
@@ -1478,7 +1527,7 @@ export function createScriptSchedules(rt) {
   // (including under Full access via DS Bot's local pending card path), fail-closed
   // when approval/session is unavailable, route via `rt.requestActionApproval`, and
   // require `'allowed-once'`.
-  async function requireScriptApproval(exec, toolName, { action, title, script, when, prompt = '', timeoutMs = DEFAULT_TIMEOUT_MS, active, previous }) {
+  async function requireScriptApproval(exec, toolName, { action, title, script, env, when, prompt = '', timeoutMs = DEFAULT_TIMEOUT_MS, active, previous }) {
     if (exec.signal?.aborted) throw refused('The approval was cancelled.')
     const approval = ctx.get?.('approval')
     if (approval === undefined || typeof approval.request !== 'function' || exec.agent?.session === undefined) {
@@ -1491,6 +1540,7 @@ export function createScriptSchedules(rt) {
     const prevTimeoutMs = previous ? (previous.timeoutMs ?? DEFAULT_TIMEOUT_MS) : DEFAULT_TIMEOUT_MS
     const titleChanged = previous !== undefined && title !== previous.title
     const scriptChanged = previous !== undefined && script !== previous.script
+    const envChanged = previous !== undefined && !sameTaskEnv(env, previous.env)
     const promptChanged = previous !== undefined && cleanPrompt !== prevPrompt
     const whenChanged = previous !== undefined && JSON.stringify(when) !== JSON.stringify(previous.when)
     const timeoutChanged = previous !== undefined && timeoutMs !== prevTimeoutMs
@@ -1499,7 +1549,7 @@ export function createScriptSchedules(rt) {
       || (whenChanged && previous.status === 'ended' && active !== false)
     )
     const activeReset = previous !== undefined && active === true && previous.status === 'active'
-    const onlyResume = resuming && !titleChanged && !scriptChanged && !promptChanged && !whenChanged && !timeoutChanged
+    const onlyResume = resuming && !titleChanged && !scriptChanged && !envChanged && !promptChanged && !whenChanged && !timeoutChanged
 
     const changedFields = []
     if (resuming || activeReset) changedFields.push('active')
@@ -1508,6 +1558,7 @@ export function createScriptSchedules(rt) {
     if (timeoutChanged) changedFields.push('timeoutMs')
     if (promptChanged) changedFields.push('prompt')
     if (scriptChanged) changedFields.push('script')
+    if (envChanged || (action === 'Create' && Object.keys(normalizeTaskEnv(env)).length > 0)) changedFields.push('env')
 
     const enHeader = action === 'Create'
       ? `Create scheduled check script "${shortTitle}" (${whenSummary.en})?`
@@ -1557,6 +1608,11 @@ export function createScriptSchedules(rt) {
       } else if (action === 'Create' && timeoutMs !== DEFAULT_TIMEOUT_MS) {
         lines.push(isEn ? `Timeout: ${timeoutMs}ms` : `超时：${timeoutMs}ms`)
       }
+      const taskEnv = normalizeTaskEnv(env)
+      if (envChanged || (action === 'Create' && Object.keys(taskEnv).length > 0)) {
+        const envNames = Object.keys(taskEnv).join(', ') || (isEn ? '(cleared)' : '（已清空）')
+        lines.push(isEn ? `Task env names: ${envNames}` : `任务环境变量名：${envNames}`)
+      }
       const mustShowScript = action === 'Create' || scriptChanged
       const reservedForScript = mustShowScript ? 100 : 0
       const showPrompt = promptChanged || ((action === 'Create' || resuming) && cleanPrompt !== '')
@@ -1595,6 +1651,7 @@ export function createScriptSchedules(rt) {
         title,
         when,
         script,
+        env: normalizeTaskEnv(env),
         timeoutMs,
         ...(cleanPrompt !== '' ? { prompt: cleanPrompt } : {}),
         ...(active !== undefined ? { active } : {}),
@@ -1627,12 +1684,13 @@ export function createScriptSchedules(rt) {
   if (Array.isArray(rt.teamTools)) rt.teamTools.push(
     defineTool({
       name: 'schedule_script',
-      description: 'Manage zero-token Code Mode check-script scheduled tasks for this chat or group. On each tick, the TypeScript/JS script runs via await tools.<name>(args) and await state.get(key) / state.set({ key, value }) / state.delete(key) / state.keys(); returning null/false/empty finishes silently with 0 tokens, while returning a non-empty prompt string wakes this chat. User approval is requested when creating or changing a script, title, prompt, schedule, timeout, or resuming a task.',
+      description: 'Manage zero-token Code Mode check-script scheduled tasks for this chat or group. Each tick runs locally via tools.*; read task-scoped creation-time env values with await env.get(name) and list names with await env.keys(null). Returning null/false/empty is silent and zero-token; only a non-empty prompt wakes this chat. User approval is requested when creating or changing a script, task env, title, prompt, schedule, timeout, or resuming a task.',
       parameters: {
         action: { type: 'string', enum: ['create', 'list', 'edit', 'delete', 'run'], required: true, description: 'Operation to perform.' },
         id: { type: 'string', description: 'Task id (sc_...), required for edit, delete, and run.' },
         title: { type: 'string', description: 'Short check name (at most 120 chars), required for create.' },
-        script: { type: 'string', description: 'Async TypeScript/JS function body using tools.* and state.get(key)/state.set({ key, value }). Return null/false for 0-token no-op, or a prompt string to wake this chat.' },
+        script: { type: 'string', description: 'Async TypeScript/JS function body using tools.*, await env.get(name)/await env.keys(null), and await state.get(key)/state.set({ key, value }). Return null/false for 0-token no-op, or a prompt string to wake this chat.' },
+        env: { type: 'object', additionalProperties: true, description: 'Optional task-scoped string environment map, stored with this task and exposed through await env.get(name); list names with await env.keys(null). Changes require user approval. Do not use for secrets unless task storage is appropriately protected.' },
         when: whenParamSchema,
         prompt: { type: 'string', description: 'Optional fallback prompt used when the script returns true.' },
         active: { type: 'boolean', description: 'For edit: false to pause, true to resume.' },
@@ -1675,6 +1733,7 @@ export function createScriptSchedules(rt) {
             if (cleanTitle === '') throw invalid('Give the task a name')
             if (cleanTitle.length > MAX_TITLE) throw invalid(`Keep the name under ${MAX_TITLE} characters`)
             const cleanScript = validateScriptText(args.script)
+            const cleanEnv = normalizeTaskEnv(args.env)
             const cleanPrompt = String(args.prompt ?? '').trim()
             if (cleanPrompt.length > MAX_PROMPT_CHARS) throw invalid(`Keep the prompt under ${MAX_PROMPT_CHARS} characters`)
             const normalizedTimeoutMs = clampTimeout(args.timeout_ms)
@@ -1685,6 +1744,7 @@ export function createScriptSchedules(rt) {
               action: 'Create',
               title: cleanTitle,
               script: cleanScript,
+              env: cleanEnv,
               when: normalizedWhen,
               prompt: cleanPrompt,
               timeoutMs: normalizedTimeoutMs,
@@ -1694,6 +1754,7 @@ export function createScriptSchedules(rt) {
               target: scope.targetId,
               title: cleanTitle,
               script: cleanScript,
+              env: cleanEnv,
               prompt: cleanPrompt,
               when: normalizedWhen,
               timeoutMs: normalizedTimeoutMs,
@@ -1718,6 +1779,7 @@ export function createScriptSchedules(rt) {
               if (cleanTitle.length > MAX_TITLE) throw invalid(`Keep the name under ${MAX_TITLE} characters`)
             }
             const cleanScript = args.script !== undefined ? validateScriptText(args.script) : existing.script
+            const cleanEnv = args.env !== undefined ? normalizeTaskEnv(args.env) : normalizeTaskEnv(existing.env)
             const cleanPrompt = args.prompt !== undefined ? String(args.prompt).trim() : (existing.prompt ?? '')
             if (cleanPrompt.length > MAX_PROMPT_CHARS) throw invalid(`Keep the prompt under ${MAX_PROMPT_CHARS} characters`)
             const existingTimeoutMs = existing.timeoutMs ?? DEFAULT_TIMEOUT_MS
@@ -1733,6 +1795,7 @@ export function createScriptSchedules(rt) {
             // (which can also reactivate an ended task), or resuming (`active: true`) — requires
             // explicit user approval. Pausing (`active: false`) or no-op edits stay unblocked.
             const scriptChanged = args.script !== undefined && cleanScript !== existing.script
+            const envChanged = args.env !== undefined && !sameTaskEnv(cleanEnv, existing.env)
             const promptChanged = args.prompt !== undefined && cleanPrompt !== (existing.prompt ?? '')
             const whenChanged = args.when !== undefined && JSON.stringify(normalizedWhen) !== JSON.stringify(existing.when)
             const titleChanged = args.title !== undefined && cleanTitle !== existing.title
@@ -1742,6 +1805,7 @@ export function createScriptSchedules(rt) {
             const activeReset = args.active === true && existing.status === 'active'
             const pauseOnly = args.active === false && existing.status !== 'paused'
             const needsApproval = scriptChanged
+              || envChanged
               || promptChanged
               || whenChanged
               || titleChanged
@@ -1763,6 +1827,7 @@ export function createScriptSchedules(rt) {
                 action: 'Update',
                 title: cleanTitle,
                 script: cleanScript,
+                env: cleanEnv,
                 when: normalizedWhen,
                 prompt: cleanPrompt,
                 timeoutMs: normalizedTimeoutMs,
@@ -1770,6 +1835,7 @@ export function createScriptSchedules(rt) {
                 previous: {
                   title: existing.title,
                   script: existing.script,
+                  env: normalizeTaskEnv(existing.env),
                   prompt: existing.prompt ?? '',
                   when: existing.when,
                   timeoutMs: existingTimeoutMs,
@@ -1781,6 +1847,7 @@ export function createScriptSchedules(rt) {
             const updated = await updateTask(args.id, {
               ...(titleChanged ? { title: cleanTitle } : {}),
               ...(scriptChanged ? { script: cleanScript } : {}),
+              ...(envChanged ? { env: cleanEnv } : {}),
               ...(promptChanged ? { prompt: cleanPrompt } : {}),
               ...(whenChanged || (args.when !== undefined && existing.status === 'ended') ? { when: normalizedWhen } : {}),
               ...(args.active !== undefined ? { active: args.active } : {}),

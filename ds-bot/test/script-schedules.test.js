@@ -5,6 +5,7 @@ import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { runInNewContext } from 'node:vm'
 import { Context } from '@deepseek-ai/cordis'
 import { createRuntime } from '../index.js'
 import { computeNextOccurrence, interpretCheckResult, normalizeWhen, SCRIPT_SCHEDULES_FILE } from '../src/host/script-schedules.js'
@@ -75,6 +76,26 @@ function makeFakeAgent(id, sentMessages) {
     options: { subagentDepth: 0 },
     followup(message) {
       sentMessages.push({ sessionId: id, message })
+    },
+  }
+}
+
+function createBindingPtcRuntime() {
+  return {
+    programFormat: 'function-body',
+    resolve: spec => spec,
+    async run(spec) {
+      const globals = Object.create(null)
+      for (const binding of spec.bindings) {
+        const namespace = Object.create(null)
+        for (const [name, fn] of Object.entries(binding.functions)) {
+          namespace[name] = async (arg) => await fn(arg)
+        }
+        globals[binding.global] = namespace
+      }
+      const sandbox = { ...globals, console: { log() {}, error() {}, warn() {}, info() {} } }
+      const value = await runInNewContext(`(async () => {\n${spec.program}\n})()`, sandbox, { timeout: spec.timeoutMs })
+      return { value, logs: [] }
     },
   }
 }
@@ -561,6 +582,73 @@ test('schedule_script Bot tool enforces real DSH approval contract, fail-closed 
     }, { agent: { id: 'm1', session: { id: 'm1', header: { delegationDepth: 0 } } } }),
     /approval is unavailable/i,
   )
+})
+
+test('schedule_script accepts task env at creation and exposes it only through env bindings', async (t) => {
+  const ptcRuntime = await createRealPtcRuntime(t)
+  const { rt, approvalRequests } = setupHost(t, { ptcRuntime })
+  const tool = rt.teamTools.find(def => def.name === 'schedule_script')
+  const exec = { agent: { id: 'm1', session: { id: 'm1', header: { delegationDepth: 0 } } } }
+  await tool.execute({
+    action: 'create',
+    title: 'Env watch',
+    script: 'return (await env.get("ROUTE")) + ":" + (await env.get("MISSING")) + ":" + (await env.keys(null)).join(",");',
+    env: { ROUTE: 'prod-route' },
+    when: { kind: 'every', minutes: 10 },
+  }, exec)
+  assert.equal(approvalRequests.length, 1)
+  assert.match(approvalRequests[0].reason, /Task env names: ROUTE/)
+  const persisted = JSON.parse(readFileSync(join(rt.home, SCRIPT_SCHEDULES_FILE), 'utf8'))
+  assert.deepEqual(persisted.tasks[0].env, { ROUTE: 'prod-route' })
+})
+
+test('schedule_script executes task env through env bindings', async (t) => {
+  const ptcRuntime = createBindingPtcRuntime()
+  const { rt } = setupHost(t, { ptcRuntime })
+  const tool = rt.teamTools.find(def => def.name === 'schedule_script')
+  const exec = { agent: { id: 'm1', session: { id: 'm1', header: { delegationDepth: 0 } } } }
+  const created = await tool.execute({
+    action: 'create',
+    title: 'Env execution',
+    script: 'return (await env.get("ROUTE")) + ":" + (await env.get("MISSING")) + ":" + (await env.keys(null)).join(",");',
+    env: { ROUTE: 'prod-route' },
+    when: { kind: 'every', minutes: 10 },
+  }, exec)
+  const run = await tool.execute({ action: 'run', id: created.id, dry_run: true }, exec)
+  assert.equal(run.outcome, 'triggered')
+  assert.match(run.prompt, /^prod-route:null:ROUTE$/)
+})
+
+test('schedule_script env edits require approval and unchanged env is a no-op', async (t) => {
+  const ptcRuntime = await createRealPtcRuntime(t)
+  const { rt, approvalRequests } = setupHost(t, { ptcRuntime })
+  const tool = rt.teamTools.find(def => def.name === 'schedule_script')
+  const exec = { agent: { id: 'm1', session: { id: 'm1', header: { delegationDepth: 0 } } } }
+  const created = await tool.execute({
+    action: 'create',
+    title: 'Env edit watch',
+    script: 'return null;',
+    env: { ROUTE: 'prod-route' },
+    when: { kind: 'every', minutes: 10 },
+  }, exec)
+  const before = approvalRequests.length
+
+  await tool.execute({
+    action: 'edit',
+    id: created.id,
+    env: { ROUTE: 'prod-route' },
+  }, exec)
+  assert.equal(approvalRequests.length, before, 'unchanged env must not ask for approval')
+
+  await tool.execute({
+    action: 'edit',
+    id: created.id,
+    env: { ROUTE: 'uat-route' },
+  }, exec)
+  assert.equal(approvalRequests.length, before + 1, 'env edits must ask for approval')
+  assert.match(approvalRequests.at(-1).reason, /Task env names: ROUTE/)
+  const persisted = JSON.parse(readFileSync(join(rt.home, SCRIPT_SCHEDULES_FILE), 'utf8'))
+  assert.deepEqual(persisted.tasks[0].env, { ROUTE: 'uat-route' })
 })
 
 test('delivery failure does not commit dedup state and counts toward circuit breaker', async (t) => {

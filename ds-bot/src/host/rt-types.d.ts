@@ -800,8 +800,11 @@ export interface HostRuntime {
   imEndpoint: any
   /** @owner src/host/im/index.js */
   imPromptAttribution: any
+  imRecipient: any
   /** @owner src/host/handoffs.js */
   imReplyOrigin: any
+  /** @owner src/host/im/index.js */
+  imSend: any
   /** @owner src/host/im/index.js */
   imStatusView: any
   /** @owner src/host/im/index.js */

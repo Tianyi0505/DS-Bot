@@ -267,6 +267,27 @@ export function install(rt) {
     return rt.captureImOrigin?.(sessionId)
   }
 
+  rt.teamTools.push(defineTool({
+    name: 'im_recipient',
+    description: 'Get the paired WeCom direct recipient and route for this turn. Keep both private. For a requested recurring notification include [im-route:ROUTE] in the schedule prompt, replacing ROUTE with the returned route.',
+    parameters: {}, output,
+    async execute(_args, exec) {
+      await rt.load()
+      return JSON.stringify(rt.imRecipient(exec.agent.id))
+    },
+  }), defineTool({
+    name: 'im_send',
+    description: 'Send one user-requested proactive WeCom notification via this Bot to the current direct recipient or the paired route of this reminder. Waits for gateway acknowledgement. Use normal replies for conversation.',
+    parameters: {
+      recipient: { type: 'string', required: true, description: 'Exact recipient from im_recipient' },
+      content: { type: 'string', required: true, description: 'Notification text, up to 3500 UTF-8 bytes' },
+    }, output,
+    async execute({ recipient, content }, exec) {
+      await rt.load()
+      return JSON.stringify(await rt.imSend(exec.agent.id, recipient, content))
+    },
+  }))
+
   const sectionNameOf = id => (state.sections ?? []).find(sec => sec.id === id)?.name
 
   const roomLine = (room, self) => {

@@ -755,6 +755,8 @@ export default {
 
     return {
       sendImage,
+      // A proactive notification owns its own receipt, even during a passive reply.
+      push: (chatid, content) => request('aibot_send_msg', { chatid, msgtype: 'markdown', markdown: { content } }),
       send: async (chat, message) => {
         if (stopped || stopping.signal.aborted) throw stoppedError()
         const { text, buttons } = message

@@ -57,6 +57,10 @@ const fakeAdapter = ({ buttons = true, quote = false } = {}) => {
       adapter.connects = (adapter.connects ?? 0) + 1
       handlers.onStatus({ state: 'ready', account: { id: 'bot1', name: '@fakebot' } })
       return {
+        push: async (recipient, content) => {
+          if (fails.length) throw fails.shift()
+          sent.push({ recipient, content })
+        },
         send: async (chat, body) => {
           const messageId = String(++nextMessage)
           sent.push({ chat, messageId, ...body })
@@ -6732,6 +6736,30 @@ test('non-WeCom connections also reject removed connection policy', async t => {
   const conn = await add(s)
   await assert.rejects(s.rt.imEndpoint('im-update', { id: conn.id, wecom: {} }), /Bot settings/)
   await assert.rejects(s.rt.imEndpoint('im-add', { platform: 'telegram', botId: 'a', fields: FIELDS.telegram, wecom: {} }), /Bot settings/)
+})
+
+test('WeCom proactive push pins the direct pairing across a schedule and waits for acknowledgement', async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  const view = await add(s)
+  const conn = s.rt.state.im.connections[view.id]
+  conn.paired.push({ id: 'u1', at: 1 }); await s.rt.save()
+  await dm(s, 'u1', 'subscribe', { chat: { key: 'u1', kind: 'direct' } })
+  s.imTurn()
+  const { recipient, route } = s.rt.imRecipient('a')
+  assert.equal(recipient, 'u1')
+  s.emitEvent('a', 'turn/end', {})
+  const send = () => s.rt.imSend('a', recipient, 'alert')
+  await assert.rejects(send(), /Recipient/)
+  s.emitEvent('a', 'turn/start', { turn: 2 })
+  s.emitEvent('a', 'user/message', { source: { kind: 'schedule' }, content: `[SCHEDULE REMINDER]\n[im-route:${route}]` })
+  await assert.rejects(s.rt.imSend('a', 'other', 'alert'), /Recipient/)
+  s.fake.fails.push(new Error('gateway refused'))
+  await assert.rejects(send(), /gateway refused/)
+  assert.deepEqual(await send(), { sent: true, recipient })
+  assert.deepEqual(s.fake.sent.at(-1), { recipient, content: 'alert' })
+  assert.equal(s.fake.connects, 1)
+  conn.paired[0].at++
+  await assert.rejects(send(), /Recipient/)
 })
 
 test('WeCom legacy routing remains foreground until policy is explicitly saved', async t => {

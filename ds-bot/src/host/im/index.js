@@ -4682,6 +4682,43 @@ export function install(rt) {
     confirmImAdmission(agent?.id ?? agent?.session?.id, message?.source)
   })
 
+  // A reminder can explicitly address one pairing, never inherit a live reply
+  // origin. Changing account, Bot, or pairing invalidates the saved route.
+  const pushRoute = (conn, peer, botId) => createHash('sha256').update(JSON.stringify([
+    conn.id, conn.settings?.botId, botId, peer.id, peer.at,
+  ])).digest('hex')
+  const pushTarget = sessionId => {
+    const botId = rt.chatOwners.get(sessionId)
+    const turn = turnWork.get(sessionId)
+    if (!botId || !turn || stopped || rt.groupOwners.has(sessionId) || mixed.has(sessionId) || apiOrigins.has(sessionId)) return
+    const origin = captureImOrigin(sessionId)
+    const scheduled = turn.pushRoute && !origin && !rt.taskOwners?.has(sessionId)
+    if (!scheduled && (!origin || nonImTurn.has(sessionId) || origin.senderId !== origin.chatKey || origin.binding !== `bot:${botId}`)) return
+    for (const conn of Object.values(connections())) {
+      if (conn.platform !== 'wecom' || !conn.enabled || (!scheduled && conn.id !== origin.connId)) continue
+      for (const peer of conn.paired ?? []) {
+        const chat = conn.chats?.[peer.id]
+        if (chat?.kind !== 'direct' || resolveTarget(conn, chat)?.botId !== botId) continue
+        const route = pushRoute(conn, peer, botId)
+        if (scheduled ? route !== turn.pushRoute : peer.id !== origin.senderId) continue
+        const runner = runners.get(conn.id)
+        if (runner?.handle?.push && !runner.stopped) return { recipient: peer.id, route, runner }
+      }
+    }
+  }
+  rt.imRecipient = sessionId => {
+    const target = pushTarget(sessionId)
+    if (!target) throw new Error('An active paired WeCom direct chat is required')
+    return { recipient: target.recipient, route: target.route }
+  }
+  rt.imSend = async (sessionId, recipient, content) => {
+    if (typeof content !== 'string' || !content.trim() || Buffer.byteLength(content) > 3500) throw new Error('Expected 1–3500 bytes of text')
+    const target = pushTarget(sessionId)
+    if (!target || recipient !== target.recipient) throw new Error('Recipient must match the current paired WeCom route')
+    await trackOutbound(target.runner.handle.push(recipient, content))
+    return { sent: true, recipient }
+  }
+
   // ----------------------------------------------------------------- outbound
   ctx.on('session/event', (session, event) => {
     if (event.type === 'turn/start') {
@@ -4732,6 +4769,16 @@ export function install(rt) {
       // memory or clock message stamped with an `api:`/`im:` rpcId is the turn's
       // real opener, and skipping it would let that turn keep forwarding to IM.
       const contextOnly = isContextOnlySource(source) && source?.rpcId === undefined
+      const work = turnWork.get(session.id)
+      if (work && !contextOnly) {
+        const content = event.data.content
+        const text = Array.isArray(content) ? content.map(part => part?.text ?? '').join('\n') : String(content ?? '')
+        const routes = source?.kind === 'schedule' && /^\[SCHEDULE REMINDER(?: BATCH)?\]/.test(text.trimStart())
+          ? [...text.matchAll(/\[im-route:([a-f0-9]{64})\]/g)] : []
+        const route = routes[0]?.[1]
+        work.pushRoute = (!work.hasInput || work.pushRoute === route) && routes.every(match => match[1] === route) ? route : undefined
+        work.hasInput = true
+      }
       if (contextOnly || (source?.kind === SOURCE_KIND && source.role === 'task-handoff')) {
         // intentionally ignored
       } else {

@@ -2310,6 +2310,13 @@ export function install(rt) {
 
   // --- Tool Scoping & Masking ---
 
+  // IM conversations are stored as task records, but they are the user's direct
+  // chat rather than a background task, so they may create and manage schedules.
+  const isImTaskSession = (id) => {
+    const owner = rt.taskOwners?.get(id)
+    return owner !== undefined && rt.taskById?.(owner.taskId)?.task?.origin === 'im'
+  }
+
   const scopeOf = id => rt.toolScopeForTurn?.(id) ?? {
     main: rt.isMain(rt.selfOf(id)),
     hasRooms: Object.keys(state.rooms ?? {}).length > 0,
@@ -2370,7 +2377,11 @@ export function install(rt) {
     for (const name of rt.hiddenBuiltinTools(id)) hidden.add(name)
     const s = scopeOf(id)
     if (s.isTask && !s.preserveTaskPrefix) {
-      for (const name of TASK_HIDDEN_GLOBAL_TOOLS) hidden.add(name)
+      const imTask = isImTaskSession(id)
+      for (const name of TASK_HIDDEN_GLOBAL_TOOLS) {
+        if (imTask && SCHEDULE_TARGET_TOOLS.includes(name)) continue
+        hidden.add(name)
+      }
     }
     return hidden
   }
@@ -2543,7 +2554,9 @@ export function install(rt) {
           }
           if (isTaskGlobalMasked(id) && !maskingTaskGlobals.has(agent)) {
             const denied = (held.taskGlobalDenied ??= new Set())
-            const toDeny = fresh.filter(name => !denied.has(name) && TASK_HIDDEN_GLOBAL_TOOLS.includes(name))
+            const imTask = isImTaskSession(id)
+            const toDeny = fresh.filter(name => !denied.has(name) && TASK_HIDDEN_GLOBAL_TOOLS.includes(name)
+              && !(imTask && SCHEDULE_TARGET_TOOLS.includes(name)))
             addIncrementalDenials(agent, toDeny, (held.taskGlobalLifts ??= []), denied)
           }
         } catch (error) {
@@ -3229,7 +3242,9 @@ export function install(rt) {
         for (const name of held.taskGlobalDenied) served.add(name)
       }
       const deny = new Set()
+      const imTask = isImTaskSession(agent.session?.id)
       for (const name of TASK_HIDDEN_GLOBAL_TOOLS) {
+        if (imTask && SCHEDULE_TARGET_TOOLS.includes(name)) continue
         if ((served === undefined || served.has(name)) && !held.added?.has(name)) deny.add(name)
       }
       const before = held.taskGlobalDenied ?? new Set()
@@ -3490,7 +3505,7 @@ export function install(rt) {
     if (rt.taskOwners?.has(exec.agent?.id)) {
       if (exec.name === 'browser_handoff') return 'Background tasks cannot hand the browser to the user. Report back to your own chat so it can ask the user to take over.'
       if (exec.name === 'plugin_manager') return 'Background tasks cannot manage plugins. Report back to your own chat so it can ask the user.'
-      if (SCHEDULE_TARGET_TOOLS.includes(exec.name) || exec.name === 'group_schedule_create' || exec.name === 'schedule_script') return 'Background tasks cannot create or change schedules on a temporary task session. Report back to your own chat so it can manage schedules there.'
+      if ((SCHEDULE_TARGET_TOOLS.includes(exec.name) && !isImTaskSession(exec.agent?.id)) || exec.name === 'group_schedule_create' || exec.name === 'schedule_script') return 'Background tasks cannot create or change schedules on a temporary task session. Report back to your own chat so it can manage schedules there.'
     }
     if (exec.name === 'schedule_edit' && exec.arguments?.action === 'update') {
       const unsupported = Object.keys(exec.arguments).filter(field => !SCHEDULE_UPDATE_FIELDS.has(field))

@@ -1198,6 +1198,7 @@ test('real DSH ReactLoopAgent: background tasks prune task-blocked tools (team +
     { id: 'k_grp_fork', title: 'Forked group task', roomId: 'r-temp', status: 'running', sessionId: 'b-gfork-task', forkedPrefixSessionId: 'b-gfork-task', cacheAffinityId: 'g-b', segments: [], startedAt: 4, updatedAt: 4 },
     { id: 'k_handoff', title: 'Handoff task', origin: 'fg-handoff', status: 'running', sessionId: 'b-handoff-task', segments: [], startedAt: 5, updatedAt: 5 },
     { id: 'k_bot_handoff', title: 'Fresh peer task', origin: 'bot-handoff', status: 'running', sessionId: 'b-peer-task', segments: [], startedAt: 5, updatedAt: 5 },
+    { id: 'k_im', title: 'IM conversation', origin: 'im', status: 'running', sessionId: 'b-im-task', segments: [], startedAt: 5, updatedAt: 5 },
     { id: 'k_rotated', title: 'Rotated forked task', status: 'running', sessionId: 'b-fork-seg2', forkedPrefixSessionId: 'b-fork-seg1', cacheAffinityId: 'b', segments: [{ sessionId: 'b-fork-seg1', endedAt: 5 }], startedAt: 6, updatedAt: 6 },
   ]
   await rt.save()
@@ -1246,7 +1247,7 @@ test('real DSH ReactLoopAgent: background tasks prune task-blocked tools (team +
   const created = host.ctx.listeners.get('agent/created').find(listener => String(listener).includes('hideBotUnusedTools(agent)'))
 
   // 1) Own-chat background task & group background task on real ReactLoopAgent.
-  for (const sid of ['b-task', 'b-gtask', 'b-fork-task', 'b-gfork-task', 'b-handoff-task', 'b-peer-task', 'b-fork-seg2']) {
+  for (const sid of ['b-task', 'b-gtask', 'b-fork-task', 'b-gfork-task', 'b-handoff-task', 'b-peer-task', 'b-im-task', 'b-fork-seg2']) {
     const agent = await root.agentLoop.create(SessionId(sid), { provider: 'prune-test', model: 'test' })
     await created({ agent })
     agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'run task' }] }))
@@ -1259,6 +1260,7 @@ test('real DSH ReactLoopAgent: background tasks prune task-blocked tools (team +
   const handoffTaskTools = seenBySession.get('b-handoff-task')[0]
   const peerTaskTools = seenBySession.get('b-peer-task')[0]
   const rotatedTaskTools = seenBySession.get('b-fork-seg2')[0]
+  const imTaskTools = seenBySession.get('b-im-task')[0]
   for (const blocked of [...TASK_HIDDEN_TEAM_TOOLS, 'schedule_create', 'schedule_edit', 'group_relay', ...CATALOG_PACK_TOOLS]) {
     assert.equal(ownTaskTools.includes(blocked), false, `own-chat task must prune ${blocked}`)
     assert.equal(grpTaskTools.includes(blocked), false, `group task must prune ${blocked}`)
@@ -1268,6 +1270,11 @@ test('real DSH ReactLoopAgent: background tasks prune task-blocked tools (team +
   assert.equal(ownTaskTools.includes('delegate_work'), true, 'own-chat task keeps delegate_work')
   assert.equal(grpTaskTools.includes('delegate_work'), false, 'group task prunes delegate_work')
   assert.equal(ownTaskTools.includes('read_own_chat'), true, 'own-chat task keeps read_own_chat')
+  assert.equal(imTaskTools.includes('schedule_create'), true, 'IM conversation keeps schedule_create')
+  assert.equal(imTaskTools.includes('schedule_edit'), true, 'IM conversation keeps schedule_edit')
+  for (const blocked of [...TASK_HIDDEN_TEAM_TOOLS, 'browser_handoff', 'group_relay']) {
+    assert.equal(imTaskTools.includes(blocked), false, `IM conversation must prune ${blocked}`)
+  }
 
   // Forked and foreground-handoff tasks preserve the parent's tool prefix (no tool-removal KV reset)
   // while still blocking execution of foreground-only tools via defense-in-depth guards.
@@ -1294,6 +1301,10 @@ test('real DSH ReactLoopAgent: background tasks prune task-blocked tools (team +
   // Defense-in-depth: guard & execute() refusals remain intact even though schemas are pruned.
   const taskGuards = host.ctx.guards.map(fn => fn({ agent: { id: 'b-task' }, name: 'schedule_create', arguments: {} })).filter(Boolean)
   assert.ok(taskGuards.some(msg => /Background tasks cannot create or change schedules/.test(msg)))
+  const imSchedGuards = host.ctx.guards.map(fn => fn({ agent: { id: 'b-im-task' }, name: 'schedule_create', arguments: { target: 'this_session' } })).filter(Boolean)
+  assert.equal(imSchedGuards.length, 0, 'IM conversation may schedule into its own chat')
+  const imOtherTarget = host.ctx.guards.map(fn => fn({ agent: { id: 'b-im-task' }, name: 'schedule_create', arguments: { target: 'new' } })).filter(Boolean)
+  assert.ok(imOtherTarget.some(msg => /this_session/.test(msg)), 'IM conversation still schedules only into its own chat')
   const bhGuards = host.ctx.guards.map(fn => fn({ agent: { id: 'b-task' }, name: 'browser_handoff', arguments: {} })).filter(Boolean)
   assert.ok(bhGuards.some(msg => /Background tasks cannot hand the browser/.test(msg)))
 

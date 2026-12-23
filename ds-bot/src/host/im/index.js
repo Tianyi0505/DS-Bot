@@ -22,6 +22,7 @@ import { adapters } from './platforms/index.js'
 import { boundedFetch } from './platforms/media.js'
 import { imViewChoices } from './view-choices.js'
 import { imViewFormText, isLegacyImViewFormAnswer, parseImViewForm } from './view-form.js'
+import { createActivityPatrol } from './activity-patrol.js'
 
 const RECONCILE_MS = 15_000
 const RUNTIME_SAVE_MS = 400
@@ -641,6 +642,61 @@ export function install(rt) {
 
   // ------------------------------------------------------------- connections
   const connections = () => (state.im ??= { connections: {} }).connections
+  const activityPatrol = createActivityPatrol({
+    routeFor: (sessionId, recipient, expectedBotId) => {
+      const botId = rt.chatOwners.get(sessionId) ?? rt.selfOf?.(sessionId)
+      const task = rt.taskOwners?.has(sessionId) ? imTaskOf(sessionId) : undefined
+      if (!botId || !rt.chatOwners.has(sessionId) || (rt.taskOwners?.has(sessionId) && !task)) return undefined
+      if (recipient === undefined) {
+        if (nonImTurn.has(sessionId) || turnWork.get(sessionId)?.pushRoute) return undefined
+        const target = pushTarget(sessionId)
+        return target && { recipient: target.recipient, route: target.route, botId }
+      }
+      if (botId !== expectedBotId || (task && task.imOrigin?.senderId !== recipient)) return undefined
+      const peerId = recipient
+      const matches = []
+      for (const conn of Object.values(connections())) {
+        const peer = conn?.paired?.find(item => item.id === peerId)
+        const chat = conn?.chats?.[peerId]
+        if (task && task.imOrigin?.connId !== conn.id) continue
+        if (conn.platform !== 'wecom' || conn.enabled === false || !peer || chat?.kind !== 'direct' || resolveTarget(conn, chat)?.botId !== botId) continue
+        matches.push({ conn, peer })
+      }
+      if (matches.length !== 1) return undefined
+      const { conn, peer } = matches[0]
+      const runner = runners.get(conn?.id)
+      if (!runner?.handle?.push || runner.stopped) return undefined
+      return { recipient: peer.id, route: pushRoute(conn, peer, botId), botId, sessionId, connId: conn.id }
+    },
+    sendRaw: (target, content) => {
+      if (Buffer.byteLength(content) > 3500) throw new Error('Activity chunk exceeds platform limit')
+      const current = connections()
+      const matches = Object.values(current).filter(item => item.id === target.connId && item.platform === 'wecom' && item.chats?.[target.recipient]?.kind === 'direct' && item.paired?.some(peer => peer.id === target.recipient) && resolveTarget(item, item.chats[target.recipient])?.botId === target.botId)
+      if (matches.length !== 1) throw new Error('The paired WeCom route is no longer unique')
+      const conn = matches[0]
+      const peer = conn?.paired?.find(item => item.id === target.recipient)
+      const runner = conn && runners.get(conn.id)
+      if (!conn || !peer || pushRoute(conn, peer, target.botId) !== target.route || !runner?.handle?.push || runner.stopped) throw new Error('The paired WeCom route is no longer active')
+      return trackOutbound(runner.handle.push(target.recipient, content))
+    },
+    ownedSession: (sessionId, botId) => (rt.chatOwners.has(sessionId) || (rt.taskOwners?.has(sessionId) && imTaskOf(sessionId)?.origin === 'im')) && rt.selfOf?.(sessionId) === botId && rt.botOf?.(botId) !== undefined,
+    sendAnalysis: async (target, message) => {
+      if ((!rt.chatOwners.has(target.sessionId) && !(rt.taskOwners?.has(target.sessionId) && imTaskOf(target.sessionId)?.origin === 'im')) || rt.selfOf?.(target.sessionId) !== target.botId) return
+      const deliver = async () => {
+        const agent = await rt.resolveAgent?.(target.sessionId).catch(() => undefined)
+        if (!agent) throw new Error('Target agent unavailable')
+        if (typeof agent.followup === 'function') {
+          agent.followup(message)
+          await ctx.get?.('sessions')?.flush?.(agent.session)
+        } else if (typeof agent.send === 'function') await agent.send(message)
+        else if (typeof agent.inbox?.enqueue === 'function') agent.inbox.enqueue(message)
+        else throw new Error('Target agent cannot accept scheduled messages')
+      }
+      if (typeof rt.withSessionLease === 'function') await rt.withSessionLease(target.sessionId, deliver)
+      else await deliver()
+    },
+  })
+  rt.imRegisterPatrol = (sessionId, sub) => activityPatrol.register(sessionId, sub)
   const adaptersFor = () => Object.keys(adapters)
   const hasSecrets = conn => Object.values(conn.secrets ?? {}).every(name => rt.secretValue(name) !== undefined)
   const fieldsOf = (conn) => {
@@ -5116,6 +5172,7 @@ export function install(rt) {
     void trackOutbound(rt.load().then(() => sync()).catch(() => {}))
     return () => {
       stopped = true
+      activityPatrol.dispose()
       clearInterval(interval)
       clearInterval(approveInterval)
       resumedOrigins.clear()

@@ -6779,6 +6779,67 @@ test('WeCom proactive push reaches the paired chat from a scheduled IM task turn
   assert.deepEqual(s.fake.sent.at(-1), { recipient, content: 'alert' })
 })
 
+test('WeCom activity patrol runs consecutive idle checks on its registered pairing only', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'dsb-activity-patrol-'))
+  const previousDirectory = process.env.DS_BOT_ACTIVITY_LOG_DIR
+  process.env.DS_BOT_ACTIVITY_LOG_DIR = directory
+  t.after(() => {
+    if (previousDirectory === undefined) delete process.env.DS_BOT_ACTIVITY_LOG_DIR
+    else process.env.DS_BOT_ACTIVITY_LOG_DIR = previousDirectory
+    rmSync(directory, { recursive: true, force: true })
+  })
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  const conn = await wecomConnection(s, { sessionMode: 'idle' })
+  await dm(s, 'u1', 'subscribe', { chat: { key: 'u1', kind: 'direct' } })
+  const sessionId = s.prompts.at(-1).sessionId
+  s.imTurn(sessionId)
+  const route = s.rt.imRecipient(sessionId)
+  mkdirSync(join(directory, 'scripts'))
+  writeFileSync(join(directory, 'scripts', 'patrol.js'), `
+    const req = JSON.parse(require('node:fs').readFileSync(0, 'utf8'))
+    if (req.op !== 'register' || req.recipient !== 'u1' || req.route !== '${route.route}') process.exit(1)
+    console.log(JSON.stringify({ registered: true, sub: req.sub }))
+  `)
+  const register = () => s.rt.teamTools.find(tool => tool.name === 'im_register_patrol').execute({ sub: '1' }, { agent: { id: sessionId } })
+  assert.deepEqual(JSON.parse(await register()), { registered: true, sub: 1 })
+  let currentEvent = 0
+  let scheduled = false
+  const calls = []
+  const patrol = (await import('../src/host/im/activity-patrol.js')).createActivityPatrol({
+    directory,
+    routeFor: (sid, recipient, botId) => !scheduled && sid === sessionId && (recipient === undefined || recipient === 'u1') && (botId === undefined || botId === 'a') ? { ...route, recipient: 'u1', botId: 'a', sessionId: sid, connId: conn.id } : undefined,
+    ownedSession: (sid, botId) => sid === sessionId && botId === 'a',
+    sendRaw: async (target, content) => s.fake.sent.push({ recipient: target.recipient, content }),
+    sendAnalysis: async (target, message) => {
+      assert.equal(target.sessionId, sessionId)
+      s.agentOf(sessionId).followup(message)
+      await s.ctx.sessions.flush(s.agentOf(sessionId).session)
+    },
+    run: async (_dir, input) => {
+      calls.push(input)
+      if (input.op === 'register') return { registered: true, sub: input.sub }
+      if (input.op === 'list') return { items: [{ ...route, sub: 1, botId: 'a', sessionId, connId: conn.id }] }
+      if (input.op === 'tick') return { items: [{ event: ++currentEvent, stage: 'raw', lease: currentEvent, content: `log-${currentEvent}` }] }
+      if (input.op === 'rawAck') return { confirmed: true }
+      if (input.op === 'analysis') return { event: input.event, lease: input.lease, stage: 'analysis', content: 'check alert' }
+      throw new Error('unexpected protocol operation')
+    },
+  })
+  t.after(() => patrol.dispose())
+  assert.deepEqual(await patrol.register(sessionId, 1), { registered: true, sub: 1 })
+  s.emitEvent(sessionId, 'turn/end', { reason: 'complete' })
+  await patrol.tick()
+  await patrol.tick()
+  assert.deepEqual(s.fake.sent.slice(-2).map(item => item.content), ['log-1', 'log-2'])
+  assert.equal(s.agentOf(sessionId).followed, 2)
+  assert.equal(calls.filter(input => input.op === 'tick').length, 2)
+  scheduled = true
+  s.emitEvent(sessionId, 'turn/start', { turn: 7 })
+  s.emitEvent(sessionId, 'user/message', { source: { kind: 'schedule' }, content: '[SCHEDULE REMINDER]' })
+  await assert.rejects(patrol.register(sessionId, 2), /paired WeCom direct chat/)
+  await assert.rejects(register(), /paired WeCom direct chat/)
+})
+
 test('WeCom legacy routing remains foreground until policy is explicitly saved', async t => {
   const s = await start({ platform: 'wecom' }); t.after(s.stop)
   const view = await add(s)

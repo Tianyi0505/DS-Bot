@@ -802,6 +802,8 @@ export interface HostRuntime {
   imPromptAttribution: any
   /** @owner src/host/im/index.js */
   imRecipient: any
+  /** @owner src/host/im/index.js */
+  imRegisterPatrol: any
   /** @owner src/host/handoffs.js */
   imReplyOrigin: any
   /** @owner src/host/im/index.js */

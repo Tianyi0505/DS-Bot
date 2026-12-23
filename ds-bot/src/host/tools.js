@@ -276,6 +276,17 @@ export function install(rt) {
       return JSON.stringify(rt.imRecipient(exec.agent.id))
     },
   }), defineTool({
+    name: 'im_register_patrol',
+    description: 'At the user’s request, register an existing activity log subscription for this paired WeCom direct chat. A local script checks every ten minutes, sends the log first and requests analysis only for alerts. Do not also create a reminder.',
+    parameters: {
+      sub: { type: 'string', required: true, description: 'Positive decimal subscription ID returned by the activity log skill' },
+    }, output,
+    async execute({ sub }, exec) {
+      if (typeof sub !== 'string' || !/^[1-9]\d*$/.test(sub) || !Number.isSafeInteger(Number(sub))) throw new Error('Invalid subscription ID')
+      await rt.load()
+      return JSON.stringify(await rt.imRegisterPatrol(exec.agent.id, Number(sub)))
+    },
+  }), defineTool({
     name: 'im_send',
     description: 'Send one user-requested proactive WeCom notification via this Bot to the current direct recipient or the paired route of this reminder. Waits for gateway acknowledgement. Use normal replies for conversation.',
     parameters: {

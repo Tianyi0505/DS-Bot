@@ -6762,6 +6762,23 @@ test('WeCom proactive push pins the direct pairing across a schedule and waits f
   await assert.rejects(send(), /Recipient/)
 })
 
+test('WeCom proactive push reaches the paired chat from a scheduled IM task turn', async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  await wecomConnection(s, { sessionMode: 'idle', idleMinutes: 30 })
+  await dm(s, 'u1', 'subscribe', { messageId: 's1', receivedAt: 1, chat: { key: 'u1', kind: 'direct' } })
+  const sid = s.prompts.at(-1).sessionId
+  assert.notEqual(sid, 'a')
+  assert.equal(s.rt.taskOwners.get(sid).taskId, s.rt.state.bots.a.tasks[0].id)
+  s.imTurn(sid)
+  const { recipient, route } = s.rt.imRecipient(sid)
+  assert.equal(recipient, 'u1')
+  s.emitEvent(sid, 'turn/end', { reason: 'complete' })
+  s.emitEvent(sid, 'turn/start', { turn: 2 })
+  s.emitEvent(sid, 'user/message', { source: { kind: 'schedule' }, content: `[SCHEDULE REMINDER]\n[im-route:${route}]` })
+  assert.deepEqual(await s.rt.imSend(sid, recipient, 'alert'), { sent: true, recipient })
+  assert.deepEqual(s.fake.sent.at(-1), { recipient, content: 'alert' })
+})
+
 test('WeCom legacy routing remains foreground until policy is explicitly saved', async t => {
   const s = await start({ platform: 'wecom' }); t.after(s.stop)
   const view = await add(s)

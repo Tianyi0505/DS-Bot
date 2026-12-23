@@ -4692,7 +4692,9 @@ export function install(rt) {
     const turn = turnWork.get(sessionId)
     if (!botId || !turn || stopped || rt.groupOwners.has(sessionId) || mixed.has(sessionId) || apiOrigins.has(sessionId)) return
     const origin = captureImOrigin(sessionId)
-    const scheduled = turn.pushRoute && !origin && !rt.taskOwners?.has(sessionId)
+    // IM conversations are stored as task records, but their own scheduled
+    // reminders still address the paired chat that created the schedule.
+    const scheduled = turn.pushRoute && !origin && (!rt.taskOwners?.has(sessionId) || imTaskOf(sessionId) !== undefined)
     if (!scheduled && (!origin || nonImTurn.has(sessionId) || origin.senderId !== origin.chatKey || origin.binding !== `bot:${botId}`)) return
     for (const conn of Object.values(connections())) {
       if (conn.platform !== 'wecom' || !conn.enabled || (!scheduled && conn.id !== origin.connId)) continue

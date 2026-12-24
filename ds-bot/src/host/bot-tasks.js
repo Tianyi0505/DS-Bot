@@ -1823,8 +1823,11 @@ export function install(rt) {
     const found = taskById(taskId)
     if (found?.task.origin !== 'im') throw Object.assign(new Error('IM task no longer exists'), { code: 'bot/stale' })
     const { task } = found
-    if (!isActiveTask(task) && task.status !== 'completed') throw Object.assign(new Error('IM task cannot be resumed'), { code: 'bot/stale' })
-    if (task.status === 'completed') {
+    // A failed IM turn (for example a transient model/provider error) must not
+    // permanently brick the chat's bound task: patrol wakes and the next IM
+    // message reopen the same session instead of refusing to resume it.
+    if (!isActiveTask(task) && task.status !== 'completed' && task.status !== 'failed') throw Object.assign(new Error('IM task cannot be resumed'), { code: 'bot/stale' })
+    if (task.status === 'completed' || task.status === 'failed') {
       task.status = 'running'
       delete task.endedAt
       delete task.error

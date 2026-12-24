@@ -58,7 +58,7 @@ function splitUtf8(text, limit) {
   return chunks
 }
 
-export function createActivityPatrol({ routeFor, sendRaw, ownedSession, sendAnalysis, directory = process.env.DS_BOT_ACTIVITY_LOG_DIR, run = runActivityPatrol }) {
+export function createActivityPatrol({ routeFor, sendRaw, ownedSession, sendAnalysis, directory = process.env.DS_BOT_ACTIVITY_LOG_DIR, run = runActivityPatrol, schedule = true }) {
   if (typeof directory !== 'string' || !isAbsolute(directory)) return { async register() { throw new Error('Activity patrol is disabled') }, tick: async () => {}, dispose() {} }
   let stopped = false
   let busy = false
@@ -119,12 +119,14 @@ export function createActivityPatrol({ routeFor, sendRaw, ownedSession, sendAnal
       }
     } finally { busy = false }
   }
-  const delay = INTERVAL_MS - Date.now() % INTERVAL_MS
-  timer = setTimeout(function runTick() {
-    timer = setTimeout(runTick, INTERVAL_MS)
+  if (schedule) {
+    const delay = INTERVAL_MS - Date.now() % INTERVAL_MS
+    timer = setTimeout(function runTick() {
+      timer = setTimeout(runTick, INTERVAL_MS)
+      timer.unref?.()
+      void tick().catch(() => {})
+    }, delay)
     timer.unref?.()
-    void tick().catch(() => {})
-  }, delay)
-  timer.unref?.()
+  }
   return { register, tick, dispose() { stopped = true; clearTimeout(timer) } }
 }

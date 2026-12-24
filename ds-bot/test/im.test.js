@@ -6840,6 +6840,41 @@ test('WeCom activity patrol runs consecutive idle checks on its registered pairi
   await assert.rejects(register(), /paired WeCom direct chat/)
 })
 
+test('Independent patrol sends raw alerts and wakes the bound IM task session through the paired chat', async t => {
+  const s = await start({ platform: 'wecom' }); t.after(s.stop)
+  await wecomConnection(s, { sessionMode: 'idle', idleMinutes: 30 })
+  await dm(s, 'u1', 'subscribe', { messageId: 'p1', receivedAt: 1, chat: { key: 'u1', kind: 'direct' } })
+  const sessionId = s.prompts.at(-1).sessionId
+  s.imTurn(sessionId)
+  s.emitEvent(sessionId, 'assistant/message', { message: { content: [{ type: 'text', text: 'subscribed' }] } })
+  s.emitEvent(sessionId, 'turn/end', { reason: 'complete' })
+  await s.flush()
+  assert.equal(s.rt.taskBySession(sessionId).task.status, 'completed')
+
+  // Raw alert goes through the existing paired WeCom connection even when the IM task is completed.
+  assert.deepEqual(await s.rt.imPatrolSend({ sessionId, recipient: 'u1', content: 'raw alert' }), { sent: true, recipient: 'u1' })
+  assert.deepEqual(s.fake.sent.at(-1), { recipient: 'u1', content: 'raw alert' })
+  await assert.rejects(s.rt.imPatrolSend({ sessionId, recipient: 'u2', content: 'raw alert' }), /no longer available/)
+
+  // Waking the bound session reopens its IM task and forwards the assistant reply to the same chat.
+  const waking = s.rt.imPatrolWake({ sessionId, recipient: 'u1', text: 'diagnose this alert', timeoutMs: 5000 })
+  await s.flush()
+  const requestId = s.prompts.at(-1).requestId
+  assert.match(requestId, /^im:wecom:patrol-/)
+  assert.equal(s.prompts.at(-1).sessionId, sessionId)
+  assert.equal(s.rt.taskBySession(sessionId).task.status, 'running')
+  s.emitEvent(sessionId, 'turn/start', { turn: 9 })
+  s.emitEvent(sessionId, 'user/message', { source: { kind: 'user', rpcId: requestId }, content: [{ type: 'text', text: 'diagnose this alert' }] })
+  s.emitEvent(sessionId, 'assistant/message', { message: { content: [{ type: 'text', text: 'root cause found' }] } })
+  s.emitEvent(sessionId, 'turn/end', { reason: 'complete' })
+  const result = await waking
+  assert.equal(result.reply, 'root cause found')
+  assert.equal(result.recipient, 'u1')
+  await waitFor(() => s.fake.sent.some(item => item.text?.includes('root cause found')))
+  const reply = s.fake.sent.find(item => item.text?.includes('root cause found'))
+  assert.equal(reply.chat.key, 'u1')
+})
+
 test('WeCom legacy routing remains foreground until policy is explicitly saved', async t => {
   const s = await start({ platform: 'wecom' }); t.after(s.stop)
   const view = await add(s)

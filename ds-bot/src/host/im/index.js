@@ -4777,6 +4777,88 @@ export function install(rt) {
     return { sent: true, recipient }
   }
 
+  // Independent activity-log patrol entry points. The patrol daemon owns the
+  // schedule and database; these routes reuse the Bot's paired WeCom connection
+  // and its IM task session, including normal reply forwarding.
+  const patrolImTarget = (sessionId, recipient) => {
+    if (typeof sessionId !== 'string' || sessionId === '' || typeof recipient !== 'string' || recipient === '') return undefined
+    const found = rt.taskBySession?.(sessionId)
+    const task = found?.task
+    const botId = found?.bot?.id ?? rt.selfOf?.(sessionId)
+    if (!task || task.origin !== 'im' || !botId) return undefined
+    const origin = task.imOrigin
+    if (!origin || origin.senderId !== recipient) return undefined
+    const conn = Object.values(connections()).find(item => item.id === origin.connId)
+    if (!conn || conn.platform !== 'wecom' || conn.enabled === false || !paired(conn, recipient)) return undefined
+    const chat = conn.chats?.[origin.chatKey]
+    if (!chat || chat.kind !== 'direct' || bindingOf(conn, origin.chatKey) !== `bot:${botId}`) return undefined
+    if (resolveTarget(conn, chat)?.botId !== botId) return undefined
+    const runner = runners.get(conn.id)
+    if (!runner?.handle?.push || runner.stopped) return undefined
+    return { conn, chat, botId, task, origin, runner }
+  }
+  rt.imPatrolSend = async ({ sessionId, recipient, content }) => {
+    if (typeof content !== 'string' || !content.trim() || Buffer.byteLength(content) > 3500) throw new Error('Expected 1–3500 bytes of text')
+    const target = patrolImTarget(sessionId, recipient)
+    if (!target) throw new Error('The paired WeCom direct chat is no longer available')
+    await trackOutbound(target.runner.handle.push(recipient, content))
+    return { sent: true, recipient }
+  }
+  const patrolWaiters = new Set()
+  ctx.on('session/event', (session, event) => {
+    if (patrolWaiters.size === 0) return
+    for (const waiter of patrolWaiters) {
+      if (waiter.sessionId !== session.id) continue
+      if (event.type === 'user/message' && event.data?.source?.rpcId === waiter.requestId) { waiter.seen = true; continue }
+      if (!waiter.seen) continue
+      if (event.type === 'assistant/message') {
+        const content = event.data?.message?.content
+        if (!Array.isArray(content)) continue
+        const text = content.filter(part => part?.type === 'text' && typeof part.text === 'string').map(part => part.text).join('\n').trim()
+        if (text !== '') waiter.text = waiter.text === '' ? text : `${waiter.text}\n${text}`
+      } else if (event.type === 'turn/end') waiter.settle(waiter.text)
+    }
+  })
+  rt.imPatrolWake = async ({ sessionId, recipient, text, timeoutMs }) => {
+    if (typeof text !== 'string' || text.trim() === '') throw new Error('Expected a prompt')
+    const target = patrolImTarget(sessionId, recipient)
+    if (!target) throw new Error('The paired WeCom direct chat is no longer available')
+    await rt.reopenImTask(target.task.id)
+    const requestId = `im:wecom:patrol-${randomUUID()}`
+    rememberRequest(requestId, target.conn, target.origin.chatKey, recipient, { sessionId })
+    let finish
+    const done = new Promise((resolve, reject) => { finish = { resolve, reject } })
+    let timer
+    const waiter = {
+      requestId, sessionId: target.task.sessionId, seen: false, text: '', settled: false,
+      settle(value, error) {
+        if (waiter.settled) return
+        waiter.settled = true
+        clearTimeout(timer)
+        patrolWaiters.delete(waiter)
+        if (error) finish.reject(error)
+        else finish.resolve(value)
+      },
+    }
+    patrolWaiters.add(waiter)
+    const timeout = Number.isSafeInteger(timeoutMs) ? Math.min(Math.max(timeoutMs, 1000), 300_000) : 300_000
+    timer = setTimeout(() => waiter.settle('', new Error('Timed out waiting for the patrol reply')), timeout)
+    timer.unref?.()
+    try {
+      await rt.sendUser({ sessionId: target.task.sessionId, requestId, callerSupplied: true, mode: 'queue', content: [{ type: 'text', text }] })
+      const reply = await done
+      if (reply.trim() === '') throw new Error('The patrol session returned no text')
+      await rt.imWhenIdle?.().catch(() => {})
+      const status = imStatusView()[target.conn.id]
+      return { reply, recipient, delivered: status?.state !== 'error' }
+    } finally {
+      waiter.settle('', undefined)
+      clearTimeout(timer)
+      patrolWaiters.delete(waiter)
+      requests.delete(requestId)
+    }
+  }
+
   // ----------------------------------------------------------------- outbound
   ctx.on('session/event', (session, event) => {
     if (event.type === 'turn/start') {
